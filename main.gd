@@ -1,25 +1,42 @@
 extends Node2D
 
 const Siege = preload("res://game/siege.gd")
-# A fixed update clock keeps attack chains independent of monitor refresh rate.
-const TICK := 1.0 / 64.0
 var game := Siege.new()
-var remainder := 0.0
+var record_path := "user://record.cfg"
 
 func _ready() -> void:
 	_fit_window()
+	var record := ConfigFile.new()
+	if record.load(record_path) == OK:
+		var best = record.get_value("siege", "best_round", 0)
+		if best is int and best > 0:
+			game.best_round = best
+	$HUD.restart_requested.connect(_restart)
+	_bind_game()
+
+func _bind_game() -> void:
+	game.new_record.connect(_save_record)
 	$Field.game = game
 	$HUD.game = game
 
+func _save_record(best: int) -> void:
+	var record := ConfigFile.new()
+	record.set_value("siege", "best_round", best)
+	if record.save(record_path) != OK:
+		push_warning("Could not save the best round to " + record_path)
+
+func _restart() -> void:
+	var best := game.best_round
+	game = Siege.new()
+	game.best_round = best
+	_bind_game()
+
 func _process(delta: float) -> void:
-	remainder += minf(delta, 0.05)
-	while remainder >= TICK:
-		game.step(TICK * 1000 * game.speed)
-		remainder -= TICK
+	game.step(minf(delta, 0.05) * 1000.0)
 	var offset := Vector2.ZERO
 	for fx in game.field.effects:
 		var t: float = game.now - fx.born
-		if fx.kind == "slam" and t < 150:
+		if not game.over and fx.kind == "slam" and t < 150:
 			offset = Vector2(sin(t * 0.17) * 5.76, cos(t * 0.23) * 3.24) * (1.0 - t / 150)
 	position = offset
 	$Field.queue_redraw()

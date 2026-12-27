@@ -23,15 +23,15 @@ var frozen_until := 0.0
 var hit_at := -1000.0
 var born_at: float
 
-func _init(type: String, row: int, at: float, now: float):
+func _init(type: String, row: int, at: float, now: float, wave := 1):
 	kind = type
 	lane = row
 	x = at
 	born_at = now
-	stats = R.UNITS[kind]
+	enemy = kind in R.BREACH_DAMAGE
+	stats = R.enemy_stats(kind,wave) if enemy else R.UNITS[kind]
 	hp = stats.hp
 	damage = stats.damage
-	enemy = kind in ["monster", "runner", "brute", "boss"]
 	hero = kind in R.HEROES
 	special_at = now + stats.get("special", 0)
 

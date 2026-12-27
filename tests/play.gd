@@ -1,11 +1,17 @@
 extends SceneTree
-## Launch via --script res://tests/play.gd. Play exclusively through viewport mouse events.
+## Launch via --script res://tests/play.gd. Use actual mouse and keyboard input paths.
 const GAME = preload("res://main.tscn")
+# Kills, breaches, gold, castle HP and simulated round duration in ms.
+# The archer learns Echo Rain after each of the first two rounds.
 const EXPECTED := {
-	"idle": [[27,0,370],[27,0,640],[12,16,760]],
-	"archer": [[27,0,270],[27,0,540],[28,0,820]]
+	"idle": [[19,8,290,4,72015.625],[17,4,460,0,51140.625]],
+	"wood": [[27,0,270,12,58343.75],[27,0,540,12,55828.125],[19,9,730,1,67468.75]],
+	"archer": [[27,0,270,12,38203.125],[27,0,540,12,27984.375],[28,0,820,12,33031.25]]
 }
+const SPEEDS := {"4x":[4], "1x":[1], "2x":[2], "mixed":[1,4,2,4]}
+const SWITCH_AT_MS := [6000,14000,26000]
 var folder := ProjectSettings.globalize_path("res://reports")
+var record_path: String
 var errors := 0
 var results := []
 var scene
@@ -19,13 +25,17 @@ func check(ok: bool, info: String) -> void:
 		push_error(info)
 		errors += 1
 
-func _click(x: int, y: int) -> void:
+func _move_pointer(x: int, y: int) -> Vector2:
 	var local := Vector2(x,y)
 	var point := root.get_final_transform() * local
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
 	motion.global_position = point
 	Input.parse_input_event(motion)
+	return point
+
+func _click(x: int, y: int) -> void:
+	var point := _move_pointer(x,y)
 	for down in [true,false]:
 		var click := InputEventMouseButton.new()
 		click.position = point
@@ -38,12 +48,20 @@ func _click(x: int, y: int) -> void:
 	await process_frame
 
 func _save(title: String) -> void:
-	await RenderingServer.frame_post_draw
+	# Drawing can be delayed while a covered window keeps receiving process ticks.
+	# Hold the requested instant until the renderer has captured it.
+	scene.set_process(false)
+	var drawn := Engine.get_frames_drawn()
+	await process_frame
+	if Engine.get_frames_drawn() == drawn:
+		RenderingServer.force_draw(false)
 	var image := root.get_texture().get_image()
+	scene.set_process(true)
 	check(image != null and image.save_png(folder.path_join(title+".png")) == OK, "Capture failed: "+title)
 
 func _open() -> void:
 	scene = GAME.instantiate()
+	scene.record_path = record_path
 	root.add_child(scene)
 	game = scene.game
 	await process_frame
@@ -54,6 +72,64 @@ func _close() -> void:
 	scene.queue_free()
 	await process_frame
 	await process_frame
+
+func _window_mode(key: Key, mode: Window.Mode) -> void:
+	var previous_size := root.size
+	for down in [true,false]:
+		var event := InputEventKey.new()
+		event.keycode = key
+		event.pressed = down
+		Input.parse_input_event(event)
+		await process_frame
+	# macOS may delay the transition while the window is being activated.
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < 8000:
+		await process_frame
+		if root.mode==mode and root.size!=previous_size and Time.get_ticks_msec()-start >= 1200:
+			break
+	check(root.mode==mode,"window mode after "+OS.get_keycode_string(key))
+	print("Window mode ",root.mode,", size ",root.size,", transform ",root.get_final_transform())
+
+func _window_checks() -> void:
+	await _window_mode(KEY_F,Window.MODE_FULLSCREEN)
+	await _click(620,278)
+	check(game.hero_lane==0,"fullscreen preview click")
+	await _save("fullscreen")
+	await _window_mode(KEY_ESCAPE,Window.MODE_WINDOWED)
+	await _click(620,278)
+	check(game.hero_lane==-1,"cancel after restoring window")
+	await _window_mode(KEY_F11,Window.MODE_FULLSCREEN)
+	await _window_mode(KEY_F11,Window.MODE_WINDOWED)
+
+# A 1-HP maximum doesn't occur in the current waves. Render it alongside
+# damaged units offscreen and sample the center of each expected cell.
+func _check_health_bars() -> void:
+	const Sprite = preload("res://view/unit_sprite.gd")
+	const Fighter = preload("res://game/fighter.gd")
+	var examples := [[1,1], [1,2], [1,5], [3,5], [3,3], [5,5]]
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(48*examples.size(),80)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	for i in examples.size():
+		var sprite := Sprite.new()
+		sprite.font = scene.get_node("Field").font
+		sprite.unit = Fighter.new("monster",0,0,0)
+		sprite.unit.hp = examples[i][0]
+		sprite.unit.stats.hp = examples[i][1]
+		viewport.add_child(sprite)
+		sprite.refresh(0,-1)
+		sprite.position = Vector2(48*i+24,50)
+	await process_frame
+	RenderingServer.force_draw(false)
+	var image := viewport.get_texture().get_image()
+	for i in examples.size():
+		var cells := maxi(2,examples[i][1])
+		for j in cells:
+			var x := 48*i+8+floori(32.0*(j+0.5)/cells)
+			var expected := Sprite.HP_RED if j<examples[i][0] else Sprite.HP_EMPTY
+			check(absf(image.get_pixel(x,20).r-expected.r)<0.05,"health bar %s cell %d" % [examples[i],j])
+	viewport.queue_free()
 
 func _run() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -67,77 +143,274 @@ func _run() -> void:
 		quit(1)
 		return
 	FileAccess.open(folder.path_join(".gdignore"),FileAccess.WRITE).close()
-	for strategy in ["idle","archer"]:
-		await _open()
-		if strategy == "idle":
-			print("Window ",root.size, ", world ",root.content_scale_size, ", transform ",root.get_final_transform())
-			await _save("initial")
-		else:
-			await _click(405,94)
-			check(game.selected == "wood", "wood selection")
-			await _click(137,310)
-			check(game.gold == 0 and game.field.slots[0] == "wood", "purchase")
-			await _click(740,25)
-			await _click(365,94)
-			check(scene.get_node("HUD").tab == 2 and game.hero_kind == "archer", "hero tab")
-		await _click(1192,630)
-		check(game.speed == 4,"speed")
-		for wave in range(1,4):
-			await _click(640,630)
-			check(game.active and game.wave == wave,"round start")
-			if errors:
-				await _save("failed")
-				quit(1)
-				return
-			if strategy == "archer":
-				await _click(230,360)
-				check(game.hero_lane==1 and game.hero_status=="queued","queue central archer")
-			var ticks := 0
-			var action_shot := false
-			var rain := false
-			var deployed := false
-			while game.active and ticks < 6000:
-				await process_frame
-				ticks += 1
-				if game.field.hero and game.field.hero.lane == 1:
-					deployed = true
-				if not action_shot and game.field.spawned == game.scheduled and ticks >= 205:
-					await _save("%s-battle%d" % [strategy,wave])
-					action_shot = true
-				if wave == 3 and not rain and game.field.shots.any(func(p): return p.kind=="rain" and game.now > p.born+245):
-					rain = true
-					await _save("rain")
-			check(not game.active,"timeout")
-			check(action_shot and deployed == (strategy=="archer"), "deployment")
-			if wave == 3 and strategy == "archer":
-				check(rain,"arrow rain")
-			var f = game.field
-			var actual := [f.kills,f.passed,game.gold]
-			check(actual==EXPECTED[strategy][wave-1], "Result mismatch: %s wave %d %s" % [strategy,wave,actual])
-			check(f.spawned == game.scheduled and f.kills+f.passed==f.spawned and f.enemies().is_empty(),"accounting")
-			var record := {strategy=strategy,wave=wave,spawned=f.spawned,killed=f.kills,escaped=f.passed,gold=game.gold,clear=not game.active}
-			print(JSON.stringify(record))
-			results.append(record)
-			await _save("%s-clear%d" % [strategy,wave])
-		await _check_upgrades(strategy)
-		await _close()
+	record_path = folder.path_join("record-%d.cfg" % Time.get_ticks_usec())
+	if "--campaign" in OS.get_cmdline_user_args():
+		for mode in ["shop","gun_attack"]:
+			await _ninja_campaign(mode)
+			if FileAccess.file_exists(record_path):
+				DirAccess.remove_absolute(record_path)
+		_finish("campaign.json")
+		return
+	var modes := SPEEDS.keys() if "--speeds" in OS.get_cmdline_user_args() else ["4x"]
+	for mode in modes:
+		for strategy in EXPECTED:
+			await _play_strategy(strategy,mode)
+		DirAccess.remove_absolute(record_path)
 	if "--heroes" in OS.get_cmdline_user_args():
 		await _hero_gallery()
-	var file := FileAccess.open(folder.path_join("results.json"),FileAccess.WRITE)
+	_finish("results.json")
+
+func _finish(filename: String) -> void:
+	var file := FileAccess.open(folder.path_join(filename),FileAccess.WRITE)
 	file.store_string(JSON.stringify(results,"\t")+"\n")
 	file.close()
 	print("PLAY errors=",errors)
 	quit(1 if errors else 0)
 
+# Play both sides of the round-12 decision through the same controls as a player.
+func _ninja_campaign(mode: String) -> void:
+	var gun := mode=="gun_attack"
+	await _open()
+	await _click(405,94)
+	await _click(137,310)
+	await _click(740,25)
+	await _click(1025,94)
+	await _set_speed(4)
+	check(game.hero_kind=="ninja" and game.field.slots[0]=="wood","campaign opening")
+	for wave in range(1,13):
+		if wave==(3 if gun else 2):
+			await _click(590,25)
+			await _click(745 if gun else 575,94)
+			await _click(137,418)
+			check(game.field.slots[1]==("gun" if gun else "cross"),"second weapon")
+		if game.gold>=game.R.ATTACK_COST:
+			var level: int = game.field.attack_level
+			await _click(440,25)
+			await _click(700,94)
+			check(game.field.attack_level==level+1,"buy attack")
+		await _click(610,360)
+		check(game.hero_lane==1,"reserve ninja")
+		if wave==12:
+			await _save(mode+"-forecast12")
+		var start: float = game.now
+		await _click(640,630)
+		check(game.active and game.wave==wave,"start campaign wave")
+		var captured := false
+		var boss_shot := false
+		for frame in 1500:
+			if not game.active:
+				break
+			await process_frame
+			if wave==12 and gun and not boss_shot and game.now-start>=5000:
+				await _save("health-boss12")
+				boss_shot = true
+			if wave==12 and not captured and game.now-start>14000:
+				await _save(mode+"-battle12")
+				captured = true
+		var f = game.field
+		var elapsed: float = game.now-start
+		results.append({mode=mode,hero=game.hero_kind,wave=wave,killed=f.kills,escaped=f.passed,
+			castle_hp=f.castle_hp,gold=game.gold,attack_level=f.attack_level,elapsed_ms=elapsed,clear=game.choosing})
+		check(game.choosing==(wave<12 or gun) and not game.active,"campaign outcome %s %d" % [mode,wave])
+		if wave==12:
+			var expected := [78,4,797,7,65437.5] if gun else [56,9,826,0,40359.375]
+			check([f.kills,f.passed,game.gold,f.castle_hp,elapsed]==expected,"final ninja result "+mode)
+			await _save(mode+"-result12")
+			print(JSON.stringify(results.back()))
+		if not game.choosing:
+			break
+		var attack := gun and wave%2==0
+		await _click(640 if attack else 316,512)
+		check(not game.choosing and game.traits.points("ninja")==wave,"choose campaign trait")
+		if wave==12:
+			await _click(890,25)
+			await _save(mode+"-summary12")
+	await _close()
+
+func _set_speed(value: int) -> void:
+	await _click({1:1068,2:1130,4:1192}[value],630)
+	check(game.speed == value,"select %dx" % value)
+
+func _play_strategy(strategy: String, mode: String) -> void:
+	var capture := mode=="4x"
+	var speeds: Array = SPEEDS[mode]
+	await _open()
+	if strategy == "idle":
+		check(game.best_round==0,"fresh test record")
+		if capture:
+			print("Window ",root.size, ", world ",root.content_scale_size, ", transform ",root.get_final_transform())
+			await _save("initial")
+			await _window_checks()
+			await _check_health_bars()
+	else:
+		check(game.best_round==(1 if strategy=="wood" else 3),"load best clear from disk")
+		await _click(405,94)
+		check(game.selected == "wood", "wood selection")
+		await _click(137,310)
+		check(game.gold == 0 and game.field.slots[0] == "wood", "purchase")
+	if strategy == "archer":
+		await _click(740,25)
+		await _click(365,94)
+		check(scene.get_node("HUD").tab == 2 and game.hero_kind == "archer", "hero tab")
+	for wave in range(1,EXPECTED[strategy].size()+1):
+		await _set_speed(speeds[0])
+		var switches := 0
+		var start_ms: float = game.now
+		if strategy == "archer":
+			await _click(610,360)
+			check(game.hero_lane==1 and game.hero_status=="queued","reserve central archer")
+			if capture and wave == 3:
+				await _save("forecast3")
+		await _click(640,630)
+		check(game.active and game.wave == wave,"round start")
+		if not game.active or game.wave != wave:
+			await _save("failed")
+			await _close()
+			return
+		if strategy == "archer":
+			check(game.hero_lane==1 and game.hero_status=="queued","keep reservation")
+		var ticks := 0
+		var action_shot := false
+		var health_shot := false
+		var rain := false
+		var breach := false
+		var deployed := false
+		while game.active and ticks < 6000:
+			await process_frame
+			ticks += 1
+			if switches+1 < speeds.size() and game.now-start_ms >= SWITCH_AT_MS[switches]:
+				switches += 1
+				await _set_speed(speeds[switches])
+				check(game.active, "speed change during combat")
+			if game.field.hero and game.field.hero.lane == 1:
+				deployed = true
+			if not capture:
+				continue
+			# In the wood-only run the first three enemies have 1, 2 and 3 HP together.
+			if strategy=="wood" and wave==2 and not health_shot and game.now-start_ms>=13000:
+				var front: Array = game.field.lanes[0].slice(0,3)
+				check(front.map(func(u): return u.hp)==[1,2,3],"low health bar examples")
+				await _save("health-123")
+				health_shot = true
+			if strategy=="wood" and wave==3 and not health_shot and game.now-start_ms>=47250:
+				var pair: Array = game.field.lanes[1].slice(0,2)
+				check(pair.map(func(u): return [u.hp,u.stats.hp])==[[3,5],[3,3]],"equal HP with different maxima")
+				await _save("health-max")
+				health_shot = true
+			if not action_shot and game.field.spawned == game.scheduled and ticks >= 205:
+				await _save("%s-battle%d" % [strategy,wave])
+				action_shot = true
+			if wave == 3 and not rain and game.field.shots.any(func(p):
+				return p.kind=="rain" and p.volley.damage==2 and game.now > p.born+245):
+				rain = true
+				await _save("rain")
+			if not breach and game.field.passed > 0 and game.active:
+				breach = true
+				await _save("%s-breach%d" % [strategy,wave])
+		check(not game.active,"timeout")
+		check(switches==speeds.size()-1,"all speed changes applied")
+		check(deployed == (strategy=="archer"), "deployment")
+		if capture:
+			check(action_shot, "battle capture")
+		if capture and wave == 3 and strategy == "archer":
+			check(rain,"arrow rain")
+		var f = game.field
+		var elapsed_ms: float = game.now - start_ms
+		var actual := [f.kills,f.passed,game.gold,f.castle_hp,elapsed_ms]
+		check(actual==EXPECTED[strategy][wave-1], "Result mismatch: %s %s wave %d %s" % [mode,strategy,wave,actual])
+		check(game.over==(strategy=="idle" and wave==2),"defeat only in idle round 2")
+		var remaining: int = f.enemies().size()
+		check(f.spawned == game.scheduled and f.kills+f.passed+remaining==f.spawned and
+			(game.over or remaining==0),"accounting")
+		var record := {strategy=strategy,speed=mode,wave=wave,elapsed_ms=elapsed_ms,
+			spawned=f.spawned,killed=f.kills,escaped=f.passed,
+			remaining=remaining,gold=game.gold,castle_hp=f.castle_hp,clear=not game.active and not game.over,best=game.best_round}
+		check(game.choosing==record.clear,"one reward on victory only")
+		if game.choosing:
+			await _pick_trait(strategy,capture,record)
+		print(JSON.stringify(record))
+		results.append(record)
+		if capture:
+			await _save("defeat" if game.over else "%s-clear%d" % [strategy,wave])
+	if capture:
+		if strategy=="idle":
+			await _check_restart()
+		else:
+			await _check_upgrades(strategy)
+	await _close()
+
+func _pick_trait(strategy: String, capture: bool, record: Dictionary) -> void:
+	var hero: String = game.hero_kind
+	var card := 0
+	if strategy=="wood":
+		card = 1
+	elif strategy=="idle" or game.wave==3:
+		card = 2
+	check(game.offers.size()==3 and game.offers==game.traits.TREE[hero],"all cards belong to selected hero")
+	var id: String = game.offers[card]
+	var rank_after: int = game.traits.rank(id)+1
+	if capture:
+		var hud = scene.get_node("HUD")
+		var old_tab: int = hud.tab
+		await _click(440,25)
+		await _click(640,630)
+		check(game.choosing and not game.active and hud.tab==old_tab and game.hero_lane==-1,
+			"reward blocks shop and round start")
+		if strategy=="archer":
+			await _save("traits-archer%d" % game.wave)
+		if hero=="mage" and game.wave==2:
+			await _save("traits-mage")
+	await _click(316+card*324,512)
+	check(not game.choosing and game.traits.rank(id)==rank_after and game.gold==record.gold and
+		game.hero_lane==-1 and game.field.attack_level==0 and game.speed_level==0,"pick exactly one free trait")
+	record.hero = hero
+	record.trait_id = id
+	record.rank_after = rank_after
+	if strategy=="wood" and game.wave==1:
+		await _click(740,25)
+		await _click(893,94)
+		check(game.hero_kind=="mage" and game.traits.points("mage")==0,"new hero starts with no traits")
+	if strategy=="archer" and game.wave==2:
+		await _click(740,25)
+		await _click(893,94)
+		check(game.hero_kind=="mage" and game.traits.points("mage")==0,"echo is archer-only")
+		await _click(365,94)
+		await _click(890,25)
+		check(scene.get_node("HUD").tab==3 and game.hero_kind=="archer" and game.traits.rank("echo")==2,
+			"return to ranked archer and inspect traits")
+		if capture:
+			await _save("traits-summary")
+			_move_pointer(531,92)
+			await process_frame
+			await process_frame
+			await _save("traits-ranks")
+		await _click(740,25)
+
+func _check_restart() -> void:
+	var stopped: float = game.now
+	await _click(440,25)
+	await _click(640,630)
+	check(game.now==stopped and game.wave==2 and game.best_round==1 and scene.get_node("HUD").tab==1,
+		"game over blocks other controls")
+	await _click(640,449)
+	game = scene.game
+	check(not game.over and not game.active and game.wave==0 and game.best_round==1 and game.gold==100
+		and game.field.castle_hp==12 and game.speed==1 and game.field.lanes==[[],[],[]],"fresh game after restart")
+	check(not game.choosing and game.traits.ranks.is_empty() and game.hp==game.R.UNITS.archer.hp,
+		"restart clears all hero traits")
+	await _save("restart")
+	await _click(640,630)
+	check(game.active and game.wave==1,"start after restart")
+
 func _check_upgrades(strategy: String) -> void:
 	await _click(440,25)
-	if strategy == "idle":
+	if strategy == "wood":
 		await _click(470,94)
-		check(game.gold == 260 and game.speed_level == 1, "spawn speed purchase")
+		check(game.gold == 230 and game.speed_level == 1, "spawn speed purchase")
 		await _click(590,25)
 		await _click(575,94)
 		await _click(137,418)
-		check(game.gold == 60 and game.field.slots[1]=="cross", "second wall slot")
+		check(game.gold == 30 and game.field.slots[1]=="cross", "second wall slot")
 	else:
 		await _click(700,94)
 		check(game.field.attack_level==1 and game.gold==120,"soldier damage purchase")
@@ -146,6 +419,9 @@ func _check_upgrades(strategy: String) -> void:
 	check(game.speed == 1, "1x")
 	await _click(1130,630)
 	check(game.speed == 2, "2x")
+	if strategy == "wood":
+		await _click(640,630)
+		check(game.active and game.wave==4 and game.field.castle_hp==1,"partial HP carries into round 4")
 
 func _hero_gallery() -> void:
 	for i in range(1,6):
@@ -153,7 +429,10 @@ func _hero_gallery() -> void:
 		await _click(740,25)
 		await _click(365 + i*132,94)
 		var kind: String = game.R.HEROES[i]
+		print("Checking combat and redeployment: ",kind)
 		check(game.hero_kind==kind, "select "+kind)
+		if kind in ["lancer","ninja"]:
+			await _save("base-"+kind)
 		await _click(1192,630)
 		await _click(640,630)
 		await _click(230,360)
@@ -166,6 +445,8 @@ func _hero_gallery() -> void:
 			var found: bool = hero.elapsed > 100 and hero.action in ["thrust","combo","claw","throw"]
 			if kind=="mage":
 				found = game.field.effects.any(func(fx): return fx.kind=="frost")
+			elif kind=="lancer":
+				found = game.field.effects.any(func(fx): return fx.kind=="flank")
 			if found:
 				seen = true
 				await _save(kind)

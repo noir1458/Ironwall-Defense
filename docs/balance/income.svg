@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="330" viewBox="0 0 900 330" role="img" aria-labelledby="title description">
+  <title id="title">모든 적을 처치했을 때 라운드별 골드</title>
+  <desc id="description">이전 수입은 11라운드부터 병사 공격력 강화 비용 700을 넘는다. 변경 후 수입은 243에서 280 사이다.</desc>
+  <rect width="900" height="330" rx="14" fill="#101c25"/>
+  <g font-family="system-ui, sans-serif" fill="#e9eff8">
+    <text x="32" y="39" font-size="19" font-weight="700">라운드별 최대 처치 수입</text>
+    <g font-size="14" fill="#b8c6ce">
+      <text x="863" y="38" text-anchor="end">시작 골드와 구매 비용 제외</text>
+      <path d="M72 275H775 M72 225H775 M72 175H775 M72 75H775" stroke="#29404c"/>
+      <path d="M72 100H775" stroke="#f4d36f" stroke-dasharray="5 5"/>
+      <text x="80" y="90" fill="#f4d36f">병사 공격력 강화 700골드</text>
+      <g text-anchor="end">
+        <text x="58" y="80">800</text><text x="58" y="180">400</text>
+        <text x="58" y="230">200</text><text x="58" y="280">0</text>
+      </g>
+      <g text-anchor="middle">
+        <text x="100" y="304">1</text><text x="159" y="304">2</text>
+        <text x="218" y="304">3</text><text x="277" y="304">4</text>
+        <text x="336" y="304">5</text><text x="395" y="304">6</text>
+        <text x="454" y="304">7</text><text x="513" y="304">8</text>
+        <text x="572" y="304">9</text><text x="631" y="304">10</text>
+        <text x="690" y="304">11</text><text x="749" y="304">12</text>
+      </g>
+      <text x="787" y="304">라운드</text>
+    </g>
+    <!-- Each bar represents a full clear. Baseline y=275, one pixel per four gold. -->
+    <path stroke="#9aadc1" stroke-width="16" d="M90 275v-67.5 M149 275v-67.5 M208 275v-70 M267 275v-67.5 M326 275v-67.5 M385 275v-137.5 M444 275v-135 M503 275v-135 M562 275v-137.5 M621 275v-135 M680 275v-202.5 M739 275v-205"/>
+    <path stroke="#8fe6b0" stroke-width="16" d="M110 275v-67.5 M169 275v-67.5 M228 275v-70 M287 275v-67.5 M346 275v-67.5 M405 275v-68.75 M464 275v-67.5 M523 275v-67.5 M582 275v-68.75 M641 275v-67.5 M700 275v-60.75 M759 275v-61.5"/>
+    <g font-size="15" font-weight="700">
+      <text x="788" y="78" fill="#c4d1df">이전 820</text>
+      <text x="788" y="220" fill="#8fe6b0">현재 246</text>
+    </g>
+  </g>
+</svg>

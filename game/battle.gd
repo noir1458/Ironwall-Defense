@@ -3,15 +3,18 @@ extends RefCounted
 const R = preload("res://game/rules.gd")
 const Fighter = preload("res://game/fighter.gd")
 const Motion = preload("res://game/motion.gd")
+const Traits = preload("res://game/traits.gd")
 
 signal killed
-signal hero_damaged(hp: int)
+signal hero_hp_changed(hp: int)
 
 var now := 0.0
+var traits := Traits.new()
 var lanes := [[], [], []]
 var hero: Fighter
 var raise_offset := 1
 var attack_level := 0
+var castle_hp := R.CASTLE_HP
 var kills := 0
 var passed := 0
 var spawned := 0
@@ -20,12 +23,17 @@ var effects: Array = []
 var slots := ["", ""]
 var last_fired := [-10000.0, -10000.0]
 
-func add(kind: String, lane: int, x: float) -> Fighter:
-	var unit := Fighter.new(kind, lane, x, now)
+func add(kind: String, lane: int, x: float, wave := 1) -> Fighter:
+	var unit := Fighter.new(kind, lane, x, now, wave)
 	if unit.enemy:
 		spawned += 1
 	elif unit.hero:
 		hero = unit
+		unit.stats = traits.hero_stats(kind)
+		unit.hp = unit.stats.hp
+		unit.damage = unit.stats.damage
+	elif kind == "undead":
+		unit.damage += traits.rank("harvest")
 	elif kind == "soldier":
 		unit.damage += attack_level
 	lanes[lane].append(unit)
@@ -36,29 +44,30 @@ func reinforce(kind: String, lane: int) -> Fighter:
 	for other in lanes[lane]:
 		if other.enemy:
 			x = minf(x, other.x - R.CONTACT)
-		elif not other.hero and kind == "soldier":
+		elif not other.hero and kind in ["soldier","undead"]:
 			x = minf(x, other.x - R.GAP)
-	return add(kind, lane, x)
+	var unit := add(kind,lane,x)
+	if kind == "necromancer" and traits.rank("escort"):
+		var guard := reinforce("undead",lane)
+		guard.x = minf(guard.x,x - R.GAP)
+		effect("soul", unit.pos(), 360, {end=guard.pos()})
+	return unit
 
-func summon_group(kind: String) -> bool:
-	for row in lanes:
-		for unit in row:
-			if unit.enemy and R.CAVE - unit.x < R.GAP:
-				return false
-	for lane in 3:
-		add(kind, lane, R.CAVE)
+func summon(kind: String, lane: int, wave := 1) -> bool:
+	for unit in lanes[lane]:
+		if unit.enemy and R.CAVE - unit.x < R.GAP:
+			return false
+	var enemy := add(kind, lane, R.CAVE, wave)
+	if kind == "boss":
+		enemy.start("enter")
 	return true
 
-func reset_wave(boss: bool) -> void:
+func clear_field() -> void:
 	for row in lanes:
 		for unit in row.duplicate():
-			if not unit.enemy:
-				remove(unit)
-	kills = 0
-	passed = 0
-	spawned = 0
-	if boss:
-		add("boss", 1, R.CAVE).start("enter")
+			remove(unit)
+	shots.clear()
+	effects.clear()
 
 func remove(unit: Fighter) -> void:
 	unit.alive = false
@@ -66,13 +75,18 @@ func remove(unit: Fighter) -> void:
 	if unit == hero:
 		hero = null
 
-func damage(unit: Fighter, amount: int) -> bool:
+func damage(unit: Fighter, amount: int, attacker: Fighter = null) -> bool:
 	if not unit or not unit.alive:
 		return false
 	unit.hp = maxi(0, unit.hp - amount)
 	unit.hit_at = now
 	if unit.hero:
-		hero_damaged.emit(unit.hp)
+		hero_hp_changed.emit(unit.hp)
+		if attacker and attacker.alive:
+			if unit.kind=="lancer" and traits.rank("riposte"):
+				damage(attacker,1)
+			elif unit.kind=="mage" and traits.rank("frost"):
+				attacker.frozen_until = maxf(attacker.frozen_until,now+1000)
 	if unit.hp > 0:
 		return false
 	effect("death", unit.pos(), Motion.duration("die"), {"unit":unit})
@@ -125,25 +139,39 @@ func _slam_victims(boss: Fighter) -> Array:
 func _ninja_targets(ninja: Fighter) -> Array:
 	var victims := []
 	for row in lanes:
-		var closest: Fighter
-		var best := INF
+		var targets := []
 		for other in row:
-			if other.enemy:
-				var d := ninja.pos().distance_squared_to(other.pos())
-				if d < best and d <= ninja.stats.reach ** 2:
-					closest = other
-					best = d
-		if closest:
-			victims.append(closest)
+			if other.enemy and ninja.pos().distance_squared_to(other.pos()) <= ninja.stats.reach ** 2:
+				targets.append(other)
+		targets.sort_custom(func(a,b): return absf(ninja.x-a.x) < absf(ninja.x-b.x))
+		victims.append_array(targets.slice(0,traits.stars_per_lane(traits.rank("split"))))
+	return victims
+
+func _flank_targets(lancer: Fighter) -> Array:
+	var victims := []
+	var count := traits.flank_targets(traits.rank("pierce"))
+	for lane in [lancer.lane-1,lancer.lane+1]:
+		if lane<0 or lane>=lanes.size():
+			continue
+		var targets := []
+		for foe in lanes[lane]:
+			if foe.enemy and absf(foe.x-lancer.x)<=R.FLANK_RANGE:
+				targets.append(foe)
+		# Prioritize enemies closest to the castle, even if they passed the rider.
+		targets.sort_custom(func(a,b): return a.x < b.x)
+		victims.append_array(targets.slice(0,count))
 	return victims
 
 func _crescent(unit: Fighter) -> Array:
-	return enemies().filter(func(other): return other.pos().distance_squared_to(unit.pos()) <= 125 * 125)
+	var radius := traits.arc_radius(traits.rank("arc"))
+	return enemies().filter(func(other): return other.pos().distance_squared_to(unit.pos()) <= radius * radius)
 
-func _raise_undead(corpse: Fighter) -> void:
-	var lane := (corpse.lane + raise_offset) % 3
-	raise_offset = 3 - raise_offset
+func _raise_undead(corpse: Fighter, lane: int) -> void:
 	var x := minf(corpse.x, R.HOLD)
+	# A different lane's front may already be closer to the castle than the corpse.
+	for foe in lanes[lane]:
+		if foe.enemy:
+			x = minf(x, foe.x-R.CONTACT)
 	var blockers: Array = lanes[lane].filter(func(u): return not u.hero)
 	blockers.sort_custom(func(a, b): return a.x > b.x)
 	for blocker in blockers:
@@ -151,6 +179,10 @@ func _raise_undead(corpse: Fighter) -> void:
 		if absf(x - blocker.x) < gap:
 			x = blocker.x - gap
 	var ally := add("undead", lane, x)
+	ally.stats = ally.stats.duplicate()
+	ally.stats.hp = traits.summon_hp(traits.rank("twins"))
+	ally.hp = ally.stats.hp
+	ally.damage += traits.summon_bonus(traits.rank("twins"))
 	effect("soul", corpse.pos(), 360, {end=ally.pos() + Vector2(0,-8)})
 
 func _special() -> void:
@@ -161,8 +193,11 @@ func _special() -> void:
 			var targets := enemies()
 			if targets.is_empty():
 				return
+			var winter := traits.rank("winter")
 			for other in targets:
-				other.frozen_until = now + 1000
+				other.frozen_until = now + (1500 if winter else 1000)
+				if winter > 1 and other.lane == hero.lane:
+					damage(other,winter-1)
 			effect("frost", hero.pos(), 420)
 		"archer":
 			if not hero.action.is_empty() or enemies().is_empty():
@@ -185,6 +220,12 @@ func _attack(unit: Fighter) -> void:
 					target = candidate
 			if target and unit.x - target.x > unit.stats.reach:
 				return
+		"lancer":
+			target = _in_reach(unit)
+			if not target:
+				var flanks := _flank_targets(unit)
+				if not flanks.is_empty():
+					target = flanks[0]
 		"ninja":
 			var options := _ninja_targets(unit)
 			if not options.is_empty():
@@ -202,39 +243,74 @@ func _impact(unit: Fighter) -> void:
 	var victim: Fighter = unit.target.get_ref() if unit.target else null
 	match unit.action:
 		"jump", "swoosh":
-			damage(victim, unit.damage)
+			damage(victim, unit.damage,unit)
 		"slam":
 			effect("slam", unit.pos(), 260)
 			for ally in _slam_victims(unit):
-				damage(ally, unit.damage)
+				damage(ally, unit.damage,unit)
 		"shoot":
 			if victim and victim.alive:
 				var offset_y := -6 if unit.kind == "mage" else -2
 				_launch(unit.kind, unit.pos() + Vector2(12, offset_y), victim, unit.damage)
 		"throw":
+			var last_lane := -1
+			var split := traits.rank("split")
 			for other in _ninja_targets(unit):
-				_launch("ninja", unit.pos() + Vector2(8, -3), other, unit.damage)
+				var amount := unit.damage
+				if other.lane == unit.lane:
+					amount += 2*traits.rank("ambush")
+					if last_lane == other.lane:
+						amount += split-1
+				elif not split:
+					amount = 1
+				_launch("ninja", unit.pos() + Vector2(8, -3), other, amount)
+				last_lane = other.lane
 		"thrust":
+			var pierce := traits.rank("pierce")
+			for other in _flank_targets(unit):
+				effect("flank",unit.pos()+Vector2(6,-7),200,{end=other.pos()})
+				damage(other,traits.flank_damage(pierce))
+			_melee(unit,traits.thrust_targets(pierce),2*traits.rank("breaker"),unit.damage+maxi(0,pierce-1))
+		"combo":
+			var cleave := traits.rank("cleave")
+			if _melee(unit,2 if cleave else 1,0,3*cleave) and traits.rank("blood"):
+				unit.hp = mini(unit.stats.hp,unit.hp+3)
+				hero_hp_changed.emit(unit.hp)
+		"claw":
 			var front := _in_reach(unit)
-			if front:
-				var next: Fighter
-				for other in lanes[unit.lane]:
-					if other.enemy and other != front and other.x >= front.x and other.x <= front.x + 1.35 * R.GAP:
-						if not next or other.x < next.x:
-							next = other
-				damage(front, unit.damage)
-				damage(next, unit.damage)
-		"combo", "claw":
-			var front := _in_reach(unit)
-			if damage(front, unit.damage) and unit.action == "claw":
-				_raise_undead(front)
+			if damage(front,unit.damage):
+				var twins := traits.rank("twins")
+				if twins:
+					for lane in 3:
+						if lane != front.lane or twins>=3:
+							_raise_undead(front,lane)
+				else:
+					_raise_undead(front,(front.lane + raise_offset) % 3)
+					raise_offset = 3 - raise_offset
 		"iaido":
 			for other in _crescent(unit):
 				effect("slash", other.pos(), 650)
-				damage(other, 5)
+				damage(other,5+2*maxi(0,traits.rank("arc")-1))
 		"rain":
 			var start := unit.pos() + Vector2(14, -10)
-			shots.append({kind="signal", start=start, end=Vector2(start.x,166), born=now, duration=360})
+			shots.append({kind="signal", start=start, end=Vector2(start.x,166), born=now, duration=360, lane=unit.lane})
+
+func _melee(unit: Fighter, count: int, bonus: int, rear_damage: int) -> bool:
+	var front := _in_reach(unit)
+	if not front:
+		return false
+	var targets := []
+	if count > 1:
+		for other in lanes[unit.lane]:
+			var gap: float = other.x - front.x
+			if other.enemy and other != front and gap >= 0 and gap <= (count-1+0.35)*R.GAP:
+				targets.append(other)
+		targets.sort_custom(func(a,b): return a.x < b.x)
+	var killed_any := damage(front,unit.damage+bonus)
+	for other in targets.slice(0,count-1):
+		if damage(other,rear_damage):
+			killed_any = true
+	return killed_any
 
 func _advance_action(unit: Fighter, dt: float) -> void:
 	if unit.action.is_empty() or unit.frozen_until > now:
@@ -268,14 +344,15 @@ func _launch(kind: String, start: Vector2, target: Fighter, amount: int) -> void
 	var ms := clampf(start.distance_to(dest) * 1000 / cfg.speed, cfg.minimum, cfg.maximum)
 	shots.append({kind=kind, start=start, end=dest, born=now, duration=ms, target=target, damage=amount})
 
-func _rain() -> void:
+func _rain(delay := 0.0, amount := 1, lane := -1) -> void:
 	# Share a counter so the entire volley inflicts only one hit per living target.
-	var volley := {remaining=21}
+	# Keep the firing lane even if the archer is recalled before the arrows land.
+	var volley := {remaining=21,damage=mini(amount,2),lane=lane,bonus=maxi(0,amount-2)}
 	for i in 21:
 		var x := 175 + (i * 149) % 973
 		var dest := Vector2(x, R.LANES[i % 3] - 20 + (i * 23) % 41)
 		shots.append({kind="rain", start=Vector2(x,174-(i%4)*15), end=dest,
-			born=now + (i%7)*34, duration=360 + (i%4)*32, volley=volley, angle=-0.1 + (i%3)*0.1})
+			born=now + delay + (i%7)*34, duration=360 + (i%4)*32, volley=volley, angle=-0.1 + (i%3)*0.1})
 
 func _advance_missiles() -> void:
 	for p in shots.duplicate():
@@ -285,15 +362,24 @@ func _advance_missiles() -> void:
 		match p.kind:
 			"signal":
 				_rain()
+				if traits.rank("echo"):
+					_rain(800,traits.rank("echo"),p.lane)
 			"rain":
 				effect("drop", p.end, 130)
 				p.volley.remaining -= 1
 				if p.volley.remaining == 0:
 					for enemy in enemies():
-						damage(enemy, 1)
+						damage(enemy,p.volley.damage + (p.volley.bonus if enemy.lane==p.volley.lane else 0))
 			_:
 				if p.kind == "cannon":
 					effect("blast", p.end, 180)
+				if p.kind=="archer" and p.target.alive and traits.rank("pin"):
+					p.target.frozen_until = maxf(p.target.frozen_until,now+800)
+				if p.kind=="mage" and traits.rank("shatter"):
+					effect("frost",p.end,260)
+					for other in enemies():
+						if other != p.target and other.pos().distance_squared_to(p.end)<=100*100:
+							damage(other,traits.rank("shatter"))
 				damage(p.target, p.damage)
 
 func _fire_wall(index: int) -> void:
@@ -368,7 +454,12 @@ func advance(time: float, dt: float) -> void:
 		for unit in lanes[i].duplicate():
 			if unit.enemy and unit.x <= R.EXIT:
 				passed += 1
+				var loss: int = R.BREACH_DAMAGE[unit.kind]
+				castle_hp = maxi(0, castle_hp - loss)
+				effect("breach", unit.pos(), 1400, {damage=loss})
 				remove(unit)
+				if castle_hp == 0:
+					return
 			else:
 				_attack(unit)
 		_move(i, dt / 1000.0)

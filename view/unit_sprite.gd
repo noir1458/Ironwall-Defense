@@ -3,7 +3,10 @@ extends Node2D
 const Art = preload("res://view/figures.gd")
 const Motion = preload("res://game/motion.gd")
 const Letters = preload("res://view/lettering.gd")
-const HP_Y := {"boss":-50, "brute":-45, "lancer":-38, "swordmaster":-36, "ninja":-30, "necromancer":-30}
+const HP_Y := {"boss":-44, "brute":-40, "mage":-38, "lancer":-34, "necromancer":-34}
+const HP_RED := Color("ff4655")
+const HP_BORDER := Color("1b141a")
+const HP_EMPTY := Color("59353d")
 var unit
 var font: Font
 var now: float
@@ -69,12 +72,34 @@ func _draw() -> void:
 					var dir := Vector2.from_angle(i * TAU / 8)
 					draw_line(dir*(radius-3),dir*(radius+5),Color("ff8a5294"),2,true)
 	_attack_art(move, t)
-	Letters.text(self,font,Vector2(0,HP_Y.get(unit.kind,-35)),str(unit.hp),13,Color("e9eff8"),true,3)
 	draw_set_transform(Vector2.ZERO)
 	if death < 0 and unit.frozen_until > now:
 		draw_colored_polygon(Art.oval(Vector2(0,-3),44,52),Color("75d9ff33"))
 		for dir in [Vector2(14,24),Vector2(-14,24),Vector2(22,0)]:
 			draw_line(Vector2(0,-3)-dir,Vector2(0,-3)+dir,Color("e6fbffdc"),2,true)
+	if death < 0 and unit.hp > 0:
+		# Follow jumps without rotating or stretching the label with the body.
+		_health_bar(minf(0.0,pose[0].y))
+
+func _health_bar(lift: float) -> void:
+	# Damage changes the fill, not the divisions. Only a 1-HP maximum gets a spare cell.
+	var hp: int = unit.hp
+	var cells := maxi(2,unit.stats.hp)
+	var filled := mini(hp,cells)
+	var width := 44.0 if unit.kind=="boss" else (38.0 if unit.hero else 32.0)
+	var y := float(HP_Y.get(unit.kind,-31)) + lift
+	var bar := Rect2(-width/2, y, width, 3)
+	var pitch := width / cells
+	draw_rect(bar.grow(1),HP_BORDER)
+	draw_rect(bar,HP_EMPTY)
+	draw_rect(Rect2(bar.position,Vector2(pitch*filled,bar.size.y)),HP_RED)
+	# A full-height one-pixel separator can erase a whole cell in a small window.
+	var cell_pixels := pitch * get_viewport().get_final_transform().x.length()
+	var notch := 1.0 if cell_pixels < 2.0 else bar.size.y
+	for i in range(1,cells):
+		var x := bar.position.x + pitch*i
+		draw_line(Vector2(x,y),Vector2(x,y+notch),HP_BORDER,1.0 if pitch>=4 else -1.0)
+	Letters.text(self,font,Vector2(0,y-8),str(hp),10,Color("fff5eb"),true,2)
 
 func _attack_art(move: String, t: float) -> void:
 	match move:

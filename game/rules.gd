@@ -9,13 +9,17 @@ const GAP := 44.0
 const CONTACT := 42.0
 const SLOT_Y := [310, 418]
 const HEROES := ["archer", "lancer", "swordmaster", "necromancer", "mage", "ninja"]
-const SKILLS := ["RAIN 10s", "PIERCE 2", "IAIDO 10s", "RAISE", "FREEZE 5s", "3 SHURIKEN"]
+const SKILLS := ["RAIN 10s", "PIERCE + FLANK", "IAIDO 10s", "RAISE", "FREEZE 5s", "3 SHURIKEN"]
+const FLANK_RANGE := 200.0
 const WEAPONS := ["wood", "cross", "gun", "cannon"]
 const SPAWN_COST := 500
 const ATTACK_COST := 700
 const RECALL_MS := 8000.0
 const START_GOLD := 100
-const BOUNTY := 10
+const BASE_BOUNTY := 10
+const HP_PER_TIER := {"monster":2, "runner":1, "brute":4, "boss":9}
+const CASTLE_HP := 12
+const BREACH_DAMAGE := {"monster":1, "runner":1, "brute":2, "boss":5}
 const HALF := (CAVE - SPAWN) / 2.0
 
 # Times in simulation milliseconds, distances in world pixels.
@@ -26,12 +30,12 @@ const UNITS := {
 	"brute": {hp=12, damage=2, speed=34, reach=48, cooldown=1250, attack="jump"},
 	"undead": {hp=5, damage=1, speed=50, reach=46, cooldown=900, attack="jump"},
 	"boss": {hp=15, damage=1, speed=54, reach=46, cooldown=820, attack="slam"},
-	"archer": {hp=30, damage=3, speed=48, reach=HALF/2, cooldown=2000, attack="shoot", special=10000},
+	"archer": {hp=20, damage=3, speed=48, reach=HALF/2, cooldown=2000, attack="shoot", special=10000},
 	"lancer": {hp=30, damage=3, speed=72, reach=68, cooldown=1600, attack="thrust"},
 	"swordmaster": {hp=30, damage=9, speed=64, reach=60, cooldown=2400, attack="combo", special=10000},
-	"necromancer": {hp=30, damage=2, speed=50, reach=76, cooldown=1800, attack="claw"},
-	"mage": {hp=30, damage=2, speed=46, reach=HALF/2, cooldown=2000, attack="shoot", special=5000},
-	"ninja": {hp=30, damage=2, speed=68, reach=HALF, cooldown=2000, attack="throw"}
+	"necromancer": {hp=25, damage=2, speed=50, reach=76, cooldown=1800, attack="claw"},
+	"mage": {hp=20, damage=2, speed=46, reach=HALF/2, cooldown=2000, attack="shoot", special=5000},
+	"ninja": {hp=20, damage=2, speed=68, reach=350.0, cooldown=2400, attack="throw"}
 }
 const WALL := {
 	"wood": {title="WOOD ARROW", cost=100, damage=1, reach=HALF, cooldown=1000, color="e4c07a"},
@@ -49,11 +53,51 @@ const MISSILES := {
 	"ninja": {speed=900, minimum=90, maximum=600}
 }
 
-static func group_kind(wave: int, group: int) -> String:
-	var i := group % 9
-	if (wave >= 3 and i == 8) or (wave >= 8 and i == 4):
-		return "brute"
-	var frequency := 2 if wave >= 5 else 3
-	if wave >= 2 and (i + 1) % frequency == 0:
-		return "runner"
-	return "monster"
+static func wave_sets(wave: int) -> int:
+	return 1 + floori((wave - 1) / 5.0)
+
+static func bounty(wave: int) -> int:
+	# A bigger wave shouldn't also pay for an extra upgrade every round.
+	return maxi(1, floori(float(BASE_BOUNTY) / wave_sets(wave)))
+
+static func enemy_tier(wave: int) -> int:
+	return floori((wave - 1) / 3.0)
+
+static func speed_bonus_percent(wave: int) -> int:
+	return mini(15, 5 * enemy_tier(wave))
+
+static func enemy_stats(kind: String, wave: int) -> Dictionary:
+	var stats: Dictionary = UNITS[kind].duplicate()
+	var tier := enemy_tier(wave)
+	stats.hp += tier * HP_PER_TIER[kind]
+	stats.speed *= 1.0 + speed_bonus_percent(wave) / 100.0
+	if kind == "boss" and tier > 0:
+		stats.damage = 2
+	return stats
+
+# Each row is an ordered queue. The scout view and the spawner share this plan.
+static func wave_plan(wave: int) -> Array:
+	var rows := [[], [], []]
+	var sets := wave_sets(wave)
+	# Rotate the main formation by one extra lane each boss round.
+	var main_lane := (wave + floori(wave / 3.0)) % 3
+	var rush: Array = rows[(main_lane + 1) % 3]
+	var heavy: Array = rows[(main_lane + 2) % 3]
+	var main: Array = rows[main_lane]
+	if wave % 3 == 0:
+		main.append("boss")
+	for s in sets:
+		for i in 11:
+			var fast := i < 2 if wave == 1 else (i % 2 == 0 or wave >= 5)
+			rush.append("runner" if fast else "monster")
+		for i in 7:
+			var armored := wave >= 3 and (i == 2 or i == 6 or (wave >= 8 and i == 4))
+			heavy.append("brute" if armored else "monster")
+		for i in 9:
+			if wave >= 3 and i == 8:
+				main.append("brute")
+			elif wave >= 2 and i % (2 if wave >= 5 else 3) == 1:
+				main.append("runner")
+			else:
+				main.append("monster")
+	return rows

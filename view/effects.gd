@@ -64,6 +64,11 @@ func _effect(fx: Dictionary, t: float) -> void:
 	draw_set_transform(fx.pos)
 	var gold := Color(Color("ffdf7f"), 1-t)
 	match fx.kind:
+		"flank":
+			var tip: Vector2 = fx.end - fx.pos
+			draw_line(tip*t,tip,Color(gold,0.55*(1-t)),3,true)
+			draw_set_transform(fx.end,tip.angle())
+			draw_colored_polygon([Vector2(8,0),Vector2(-7,-5),Vector2(-7,5)],gold)
 		"flash","muzzle":
 			var large: bool = fx.kind == "muzzle"
 			draw_set_transform(fx.pos,0,Vector2.ONE*(1+t*0.75))
