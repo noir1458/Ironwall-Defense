@@ -195,7 +195,8 @@ func _special() -> void:
 				return
 			var winter := traits.rank("winter")
 			for other in targets:
-				other.frozen_until = now + (1500 if winter else 1000)
+				var duration := traits.freeze_ms(winter,other.lane==hero.lane,other)
+				other.frozen_until = maxf(other.frozen_until,now+duration)
 				if winter > 1 and other.lane == hero.lane:
 					damage(other,winter-1)
 			effect("frost", hero.pos(), 420)
@@ -288,9 +289,10 @@ func _impact(unit: Fighter) -> void:
 					_raise_undead(front,(front.lane + raise_offset) % 3)
 					raise_offset = 3 - raise_offset
 		"iaido":
+			var arc := traits.rank("arc")
 			for other in _crescent(unit):
 				effect("slash", other.pos(), 650)
-				damage(other,5+2*maxi(0,traits.rank("arc")-1))
+				damage(other,traits.arc_damage(arc,other.lane==unit.lane))
 		"rain":
 			var start := unit.pos() + Vector2(14, -10)
 			shots.append({kind="signal", start=start, end=Vector2(start.x,166), born=now, duration=360, lane=unit.lane})
@@ -379,14 +381,17 @@ func _advance_missiles() -> void:
 					effect("frost",p.end,260)
 					for other in enemies():
 						if other != p.target and other.pos().distance_squared_to(p.end)<=100*100:
-							damage(other,traits.rank("shatter"))
+							damage(other,traits.shatter_damage(traits.rank("shatter"),other.lane==p.target.lane))
 				damage(p.target, p.damage)
+
+func _wall_stats(kind: String) -> Dictionary:
+	return R.WALL[kind]
 
 func _fire_wall(index: int) -> void:
 	var kind: String = slots[index]
 	if kind.is_empty():
 		return
-	var weapon: Dictionary = R.WALL[kind]
+	var weapon := _wall_stats(kind)
 	if now - last_fired[index] < weapon.cooldown:
 		return
 	var targets := []

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="810" height="306" viewBox="0 0 900 340" role="img" aria-labelledby="title desc">
+  <title id="title">석궁과 화승총 조정 전후 24판의 성 피해</title>
+  <desc id="desc">9라운드부터 12라운드까지 조정 전 12, 25, 22, 70에서 조정 후 13, 35, 43, 51로 바뀌었다. 12라운드의 비중은 54%에서 36%로 줄었다.</desc>
+  <rect width="900" height="340" rx="14" fill="#101c25"/>
+  <g font-family="system-ui, sans-serif" fill="#e9eff8">
+    <text x="32" y="39" font-size="20" font-weight="700">라운드별 성 피해 합</text>
+    <text x="32" y="64" font-size="15" fill="#b8c6ce">가운데 고정 24판 · 두 무기 × 두 특성 조합 × 여섯 영웅</text>
+    <g font-size="15">
+      <rect x="572" y="32" width="13" height="13" rx="2" fill="#efa883"/>
+      <text x="595" y="44">조정 전 · 총 129</text>
+      <rect x="730" y="32" width="13" height="13" rx="2" fill="#8fe6b0"/>
+      <text x="753" y="44">조정 후 · 총 142</text>
+    </g>
+    <path d="M65 130H865 M65 180H865 M65 230H865" stroke="#324856"/>
+    <path d="M65 280H865" stroke="#657886"/>
+    <g text-anchor="end" font-size="14" fill="#b8c6ce">
+      <text x="51" y="135">60</text><text x="51" y="185">40</text>
+      <text x="51" y="235">20</text><text x="51" y="285">0</text>
+    </g>
+    <g text-anchor="middle" font-weight="600" font-size="17">
+      <g fill="#efa883">
+        <path d="M105 280V250H157V280Z M305 280V217.5H357V280Z M505 280V225H557V280Z M705 280V105H757V280Z"/>
+        <text x="131" y="240">12</text><text x="331" y="207">25</text>
+        <text x="531" y="215">22</text><text x="731" y="95">70</text>
+      </g>
+      <g fill="#8fe6b0">
+        <path d="M173 280V247.5H225V280Z M373 280V192.5H425V280Z M573 280V172.5H625V280Z M773 280V152.5H825V280Z"/>
+        <text x="199" y="237">13</text><text x="399" y="182">35</text>
+        <text x="599" y="162">43</text><text x="799" y="142">51</text>
+      </g>
+      <text x="165" y="316">9라운드</text><text x="365" y="316">10라운드</text>
+      <text x="565" y="316">11라운드</text><text x="765" y="316">12라운드</text>
+    </g>
+  </g>
+</svg>

@@ -3,6 +3,7 @@ extends Control
 signal restart_requested
 
 const R = preload("res://game/rules.gd")
+const Traits = preload("res://game/traits.gd")
 const Letters = preload("res://view/lettering.gd")
 const Art = preload("res://view/figures.gd")
 const TABS := ["SOLDIER","WALL","HERO","TRAITS"]
@@ -19,7 +20,7 @@ const BASE_SKILLS := {
 	"lancer": "Pierce 2 foes. Hit 1 foe per adjacent lane within %d px for 1 damage." % R.FLANK_RANGE,
 	"swordmaster": "Every 10s, Iaido deals 5 damage to all enemies within 125 px.",
 	"necromancer": "Claw kills raise one undead in another lane to block advancing foes.",
-	"mage": "Freeze all enemies for 1s every 5s.",
+	"mage": "Every 5s, freeze foes for 1s in your lane or at %d HP or less. Others freeze for 0.65s." % Traits.LONG_FREEZE_HP,
 	"ninja": "Hit one foe per lane. Stars deal 2 damage in your lane and 1 elsewhere."
 }
 const ENEMY_COLORS := {"monster":"ffc0c8", "runner":"ffe0a3", "brute":"ffb66e", "boss":YELLOW}

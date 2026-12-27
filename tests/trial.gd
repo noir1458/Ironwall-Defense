@@ -3,7 +3,31 @@ extends SceneTree
 const R = preload("res://game/rules.gd")
 const DATA := "res://docs/balance/trials.csv"
 
-class TrialBattle extends "res://game/battle.gd":
+# The CSV used signature-only builds before the hero balance pass.
+class TrialTraits extends "res://game/traits.gd":
+	func arc_damage(level: int, _same_lane: bool) -> int:
+		return 5+2*maxi(0,level-1)
+
+	func freeze_ms(level: int, _same_lane: bool, _enemy: Fighter) -> int:
+		return 1500 if level else 1000
+
+	func summon_bonus(level: int) -> int:
+		return floori(level/3.0)
+
+	func hero_stats(hero: String) -> Dictionary:
+		var stats := super.hero_stats(hero)
+		if hero=="ninja":
+			stats.cooldown = R.UNITS.ninja.cooldown
+		return stats
+
+# Both archived experiments used the original 0.5s crossbow.
+class LegacyBattle extends "res://game/battle.gd":
+	const CROSSBOW := {damage=1, reach=R.HALF, cooldown=500}
+
+	func _wall_stats(kind: String) -> Dictionary:
+		return CROSSBOW if kind=="cross" else super._wall_stats(kind)
+
+class TrialBattle extends LegacyBattle:
 	var row: Dictionary
 
 	func summon(kind: String, lane: int, wave := 1) -> bool:
@@ -23,11 +47,15 @@ class TrialGame extends "res://game/siege.gd":
 
 	func _init() -> void:
 		field = trial
+		field.traits = TrialTraits.new()
 		traits = field.traits
 		super()
 
 	func _on_kill() -> void:
 		gold += trial.row.gold
+
+	func _enemy_interval_ms(_lane: int) -> int:
+		return 900
 
 func _initialize() -> void:
 	var file := FileAccess.open(DATA,FileAccess.READ)
@@ -70,6 +98,8 @@ func _replay(name: String, hero: String, rows: Array) -> bool:
 	g.place(0)
 	for row in rows:
 		g.trial.row = row
+		# The archived HP/gold experiments predate the round 9–12 formations.
+		g.plan = R.standard_wave_plan(row.wave)
 		if row.wave==2:
 			g.select_weapon("cross")
 			g.place(1)

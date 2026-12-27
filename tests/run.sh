@@ -8,6 +8,9 @@ fi
 if [ "${1:-}" = "--balance" ]; then
     exec ./Play.command --headless --script res://tests/balance.gd
 fi
+if [ "${1:-}" = "--effects" ]; then
+    exec ./Play.command --headless --script res://tests/effects.gd
+fi
 if [ "${1:-}" = "--campaign" ]; then
     exec ./Play.command --fixed-fps 20 --disable-vsync --audio-driver Dummy --script res://tests/play.gd -- "$@"
 fi

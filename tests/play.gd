@@ -10,6 +10,12 @@ const EXPECTED := {
 }
 const SPEEDS := {"4x":[4], "1x":[1], "2x":[2], "mixed":[1,4,2,4]}
 const SWITCH_AT_MS := [6000,14000,26000]
+const NINJA_HP_9_TO_12 := {"shop":[12,8,3,0], "shop_top":[12,8,3,3], "gun_attack":[12,9,8,8]}
+const NINJA_FINAL := {
+	"shop":[79,3,865,0,63531.25],
+	"shop_top":[82,0,874,3,64546.875],
+	"gun_attack":[82,0,791,8,61593.75],
+}
 var folder := ProjectSettings.globalize_path("res://reports")
 var record_path: String
 var errors := 0
@@ -145,7 +151,7 @@ func _run() -> void:
 	FileAccess.open(folder.path_join(".gdignore"),FileAccess.WRITE).close()
 	record_path = folder.path_join("record-%d.cfg" % Time.get_ticks_usec())
 	if "--campaign" in OS.get_cmdline_user_args():
-		for mode in ["shop","gun_attack"]:
+		for mode in NINJA_HP_9_TO_12:
 			await _ninja_campaign(mode)
 			if FileAccess.file_exists(record_path):
 				DirAccess.remove_absolute(record_path)
@@ -188,10 +194,11 @@ func _ninja_campaign(mode: String) -> void:
 			await _click(440,25)
 			await _click(700,94)
 			check(game.field.attack_level==level+1,"buy attack")
-		await _click(610,360)
-		check(game.hero_lane==1,"reserve ninja")
-		if wave==12:
-			await _save(mode+"-forecast12")
+		var top := mode=="shop_top" and wave==12
+		await _click(610,278 if top else 360)
+		check(game.hero_lane==(0 if top else 1),"reserve ninja")
+		if wave>=9:
+			await _save(mode+"-forecast"+str(wave))
 		var start: float = game.now
 		await _click(640,630)
 		check(game.active and game.wave==wave,"start campaign wave")
@@ -204,6 +211,9 @@ func _ninja_campaign(mode: String) -> void:
 			if wave==12 and gun and not boss_shot and game.now-start>=5000:
 				await _save("health-boss12")
 				boss_shot = true
+			if wave>=9 and wave<12 and not captured and game.field.passed>0:
+				await _save(mode+"-breach"+str(wave))
+				captured = true
 			if wave==12 and not captured and game.now-start>14000:
 				await _save(mode+"-battle12")
 				captured = true
@@ -211,10 +221,11 @@ func _ninja_campaign(mode: String) -> void:
 		var elapsed: float = game.now-start
 		results.append({mode=mode,hero=game.hero_kind,wave=wave,killed=f.kills,escaped=f.passed,
 			castle_hp=f.castle_hp,gold=game.gold,attack_level=f.attack_level,elapsed_ms=elapsed,clear=game.choosing})
-		check(game.choosing==(wave<12 or gun) and not game.active,"campaign outcome %s %d" % [mode,wave])
+		check(game.choosing==(wave<12 or gun or top) and not game.active,"campaign outcome %s %d" % [mode,wave])
+		if wave>=9:
+			check(f.castle_hp==NINJA_HP_9_TO_12[mode][wave-9],"ninja castle HP %s %d" % [mode,wave])
 		if wave==12:
-			var expected := [78,4,797,7,65437.5] if gun else [56,9,826,0,40359.375]
-			check([f.kills,f.passed,game.gold,f.castle_hp,elapsed]==expected,"final ninja result "+mode)
+			check([f.kills,f.passed,game.gold,f.castle_hp,elapsed]==NINJA_FINAL[mode],"final ninja result "+mode)
 			await _save(mode+"-result12")
 			print(JSON.stringify(results.back()))
 		if not game.choosing:
@@ -431,8 +442,14 @@ func _hero_gallery() -> void:
 		var kind: String = game.R.HEROES[i]
 		print("Checking combat and redeployment: ",kind)
 		check(game.hero_kind==kind, "select "+kind)
-		if kind in ["lancer","ninja"]:
+		if kind in ["lancer","mage","ninja"]:
 			await _save("base-"+kind)
+		if kind in ["swordmaster","mage","ninja"]:
+			await _click(890,25)
+			_move_pointer(531,92)
+			await process_frame
+			await process_frame
+			await _save("ranks-"+kind)
 		await _click(1192,630)
 		await _click(640,630)
 		await _click(230,360)

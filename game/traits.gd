@@ -1,6 +1,9 @@
 extends RefCounted
 ## Branch IDs belong to one hero each. Only this run's ranks are mutable.
 const R = preload("res://game/rules.gd")
+const Fighter = preload("res://game/fighter.gd")
+const LONG_FREEZE_HP := 6
+const SPLIT_COOLDOWN := 2125
 const TREE := {
 	"archer":       ["echo","longbow","pin"],
 	"lancer":       ["pierce","breaker","riposte"],
@@ -39,6 +42,8 @@ func hero_stats(hero: String) -> Dictionary:
 		stats.damage += rank("longbow")
 	elif hero == "necromancer":
 		stats.damage += rank("harvest")
+	elif hero == "ninja" and rank("split")>=3:
+		stats.cooldown = SPLIT_COOLDOWN
 	return stats
 
 func recall_ms(hero: String) -> float:
@@ -57,10 +62,22 @@ func summon_hp(level: int) -> int:
 	return R.UNITS.undead.hp + maxi(0,level-1)
 
 func summon_bonus(level: int) -> int:
-	return floori(level/3.0)
+	return floori(level/4.0)
 
 func arc_radius(level: int) -> int:
 	return 250 if level>=3 else (200 if level else 125)
+
+func arc_damage(level: int, same_lane: bool) -> int:
+	return 5 + (2*maxi(0,level-1) if same_lane else floori(level/4.0))
+
+func freeze_ms(level: int, same_lane: bool, enemy: Fighter) -> int:
+	# Check remaining HP at cast time. A hit from an ally can set up a longer freeze.
+	if same_lane or enemy.hp<=LONG_FREEZE_HP:
+		return 1500 if level else 1000
+	return 650
+
+func shatter_damage(level: int, same_lane: bool) -> int:
+	return level if same_lane else mini(level,1)
 
 func stars_per_lane(level: int) -> int:
 	return 3 if level>=3 else (2 if level else 1)
@@ -92,7 +109,8 @@ func description(id: String, level: int) -> String:
 			thrust_targets(level),2+level,flank_targets(level),flank_damage(level)]
 		"breaker": return "The first enemy struck\ntakes +%d damage." % (2*level)
 		"riposte": return "Deal 1 DMG back when hit.\n+%d max HP." % (level*5)
-		"arc": return "Iaido reaches %d px\nand deals %d damage." % [arc_radius(level),5+2*(level-1)]
+		"arc": return "Iaido reaches %d px.\n%d DMG here, %d in other lanes." % [
+			arc_radius(level),arc_damage(level,true),arc_damage(level,false)]
 		"cleave": return "Combos hit a second foe\nbehind the first for %d DMG." % (3*level)
 		"blood": return "Combo kills restore 3 HP.\n+%d max HP." % (level*5)
 		"twins": return "Raise in %d lanes per kill.\nUndead get %d HP, +%d DMG." % [
@@ -100,14 +118,19 @@ func description(id: String, level: int) -> String:
 		"harvest": return "Claws and undead attacks\ndeal +%d damage." % level
 		"escort": return "Deploy with an undead ally.\n+%d max HP." % (level*5)
 		"winter":
+			var duration := "1.5s here or at %d HP or less.\n" % LONG_FREEZE_HP
 			if level==1:
-				return "Freeze all enemies for 1.5s\ninstead of 1s."
-			return "Freeze all enemies for 1.5s.\nDeal %d DMG in your lane." % (level-1)
-		"shatter": return "Bolts deal %d splash DMG\nto other foes within 100 px." % level
+				return duration + "Other foes freeze for 0.65s."
+			return duration + "Deal %d DMG in your lane." % (level-1)
+		"shatter": return "Bolt splash within 100 px.\n%d DMG here, %d in other lanes." % [
+			shatter_damage(level,true),shatter_damage(level,false)]
 		"frost": return "Freeze attackers for 1s.\n+%d max HP." % (level*5)
 		"split":
 			if level==1:
 				return "2 stars per lane. Side hits\nnow deal 2 DMG each."
+			if level>=3:
+				return "%d stars per lane every %.3fs.\nExtra stars +%d in own lane." % [
+					stars_per_lane(level),SPLIT_COOLDOWN/1000.0,level-1]
 			return "%d stars per lane for 2 DMG.\nExtra stars +%d in own lane." % [stars_per_lane(level),level-1]
 		"ambush": return "Targets in your own lane\ntake +%d shuriken DMG." % (level*2)
 		"vanish": return "Recall takes only 4s.\n+%d max HP." % (level*5)

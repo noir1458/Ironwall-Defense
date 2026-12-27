@@ -18,6 +18,15 @@ const RECALL_MS := 8000.0
 const START_GOLD := 100
 const BASE_BOUNTY := 10
 const HP_PER_TIER := {"monster":2, "runner":1, "brute":4, "boss":9}
+# Keep runners at 9 HP when the third set arrives, then ease the boss escort.
+const RUNNER_HP_BONUS := {10:3, 11:3, 12:2}
+# Minimum delays in ms, from the top lane to the bottom lane.
+const ENEMY_INTERVALS := {
+	9: [900, 1800, 800],
+	10: [900, 900, 1025],
+	11: [1300, 1300, 900],
+	12: [900, 900, 1800],
+}
 const CASTLE_HP := 12
 const BREACH_DAMAGE := {"monster":1, "runner":1, "brute":2, "boss":5}
 const HALF := (CAVE - SPAWN) / 2.0
@@ -39,8 +48,8 @@ const UNITS := {
 }
 const WALL := {
 	"wood": {title="WOOD ARROW", cost=100, damage=1, reach=HALF, cooldown=1000, color="e4c07a"},
-	"cross": {title="CROSSBOW", cost=200, damage=1, reach=HALF, cooldown=500, color="d5e4ea"},
-	"gun": {title="MATCHLOCK", cost=300, damage=3, reach=HALF, cooldown=1000, color="ffb45f"},
+	"cross": {title="CROSSBOW", cost=200, damage=1, reach=HALF, cooldown=480, color="d5e4ea"},
+	"gun": {title="MATCHLOCK", cost=300, damage=3, reach=HALF, cooldown=1250, color="ffb45f"},
 	"cannon": {title="CANNON", cost=500, damage=1, reach=HALF*1.5, cooldown=2000, color="f29b49"}
 }
 const MISSILES := {
@@ -70,6 +79,8 @@ static func enemy_stats(kind: String, wave: int) -> Dictionary:
 	var stats: Dictionary = UNITS[kind].duplicate()
 	var tier := enemy_tier(wave)
 	stats.hp += tier * HP_PER_TIER[kind]
+	if kind == "runner":
+		stats.hp += RUNNER_HP_BONUS.get(wave, 0)
 	stats.speed *= 1.0 + speed_bonus_percent(wave) / 100.0
 	if kind == "boss" and tier > 0:
 		stats.damage = 2
@@ -77,6 +88,20 @@ static func enemy_stats(kind: String, wave: int) -> Dictionary:
 
 # Each row is an ordered queue. The scout view and the spawner share this plan.
 static func wave_plan(wave: int) -> Array:
+	var rows := standard_wave_plan(wave)
+	if wave == 9:
+		# The bottom lane gets its first defender last. Break up the two
+		# rushes with a slower unit at the end of each set.
+		var rush: Array = rows[1]
+		for i in range(10, rush.size(), 11):
+			rush[i] = "monster"
+		return [rows[0], rows[2], rows[1]]
+	if wave == 12:
+		# Break up the middle group of seven without removing a kill or its bounty.
+		rows[0][7+4] = "monster"
+	return rows
+
+static func standard_wave_plan(wave: int) -> Array:
 	var rows := [[], [], []]
 	var sets := wave_sets(wave)
 	# Rotate the main formation by one extra lane each boss round.

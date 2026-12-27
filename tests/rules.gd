@@ -49,7 +49,12 @@ func _waves() -> void:
 			"rotating boss %d" % i)
 		var seen := [[],[],[]]
 		var correct_stats := true
-		for tick in 50:
+		# Allow each lane to finish even when spawns are more than a second apart.
+		var timeout_seconds := 0
+		for lane in 3:
+			var seconds_per_spawn := ceili((g.enemy_due[lane]+STEP)/1000.0)
+			timeout_seconds = maxi(timeout_seconds,preview[lane].size()*seconds_per_spawn)
+		for tick in timeout_seconds:
 			for m in g.field.enemies():
 				seen[m.lane].append(m.kind)
 				var stats := R.enemy_stats(m.kind,i)
@@ -68,13 +73,34 @@ func _waves() -> void:
 	check(third[0].count("brute")==2 and third[1][0]=="boss" and third[2].count("runner")==6,
 		"heavy, boss and fast lanes in round 3")
 	check(R.wave_plan(5)[1].count("runner")==11 and R.wave_plan(8)[0].count("brute")==6,"later reinforcements")
+	var ninth := R.wave_plan(9)
+	check(ninth[1].count("brute")==6 and ninth[2].count("runner")==20
+		and ninth[2][10]=="monster" and ninth[2][21]=="monster","two bottom rushes at wave 9")
+	var eleventh := R.wave_plan(11)
+	check(eleventh[0].count("runner")==33 and eleventh[1].count("brute")==9
+		and eleventh[2].count("monster")==12 and eleventh[2].count("brute")==3,"wave 11 flanks")
+	var twelfth := R.wave_plan(12)
+	check(twelfth[0].count("brute")==8 and twelfth[0][11]=="monster"
+		and twelfth[1][0]=="boss" and twelfth[2].count("runner")==33,"wave 12 lighter middle group")
+	var intervals := {
+		9:[900.0,1800.0,800.0], 10:[900.0,900.0,1025.0],
+		11:[1300.0,1300.0,900.0], 12:[900.0,900.0,1800.0],
+	}
+	for wave in [8,9,10,11,12,13]:
+		var g := Siege.new()
+		g.wave = wave-1
+		g.plan = R.wave_plan(wave)
+		g.start_round()
+		check(g.enemy_due==intervals.get(wave,[900.0,900.0,900.0]),
+			"initial spawn times in wave %d, got %s" % [wave,g.enemy_due])
 	var f := Battle.new()
 	check(f.summon("monster",0) and not f.summon("runner",0) and f.summon("runner",1),
 		"occupied cave delays only its own lane")
 
 func _growth() -> void:
 	for row in [[3,5,3,12,15,0],[4,7,4,16,24,5],[6,7,4,16,24,5],
-			[7,9,5,20,33,10],[9,9,5,20,33,10],[10,11,6,24,42,15],[13,13,7,28,51,15]]:
+			[7,9,5,20,33,10],[9,9,5,20,33,10],[10,11,9,24,42,15],[11,11,9,24,42,15],
+			[12,11,8,24,42,15],[13,13,7,28,51,15]]:
 		var wave: int = row[0]
 		var kinds := ["monster","runner","brute","boss"]
 		for i in kinds.size():
@@ -89,7 +115,8 @@ func _growth() -> void:
 	g.wave = 10
 	g.plan = [["runner"],["brute"],[]]
 	g.start_round()
-	g.field.damage(g.field.lanes[0][0],6)
+	var runner = g.field.lanes[0][0]
+	g.field.damage(runner,runner.hp)
 	check(g.gold==103 and g.message.ends_with("+3 GOLD"),"late reward matches notification")
 	g.field.lanes[1][0].x = R.EXIT
 	g.step(STEP)
@@ -253,9 +280,12 @@ func _combat() -> void:
 	f = Battle.new()
 	f.add("mage",1,500).special_at = 0
 	a = f.add("boss",1,700)
+	b = f.add("runner",0,900)
+	c = f.add("monster",2,900,4)
 	a.start("slam")
 	_tick(f,60)
 	check(a.elapsed==0 and a.x==700 and a.hp==13,"freeze pauses slam but accepts bolt")
+	check(b.frozen_until==STEP+1000 and c.frozen_until==STEP+650,"base freeze checks remaining HP outside the mage lane")
 	_tick(f,14)
 	check(a.elapsed>0,"resume slam")
 	f = Battle.new()
@@ -391,7 +421,7 @@ func _trait_combat() -> void:
 	f.add("swordmaster",1,500).special_at = 0
 	a = f.add("brute",2,660)
 	_tick(f,25)
-	check(a.hp==5,"wide iaido hits at extended radius")
+	check(a.hp==7,"wide iaido hits at extended radius with reduced side damage")
 	f.clear_field()
 	f.add("swordmaster",1,500).hp = 28
 	a = f.add("monster",1,560)
@@ -413,19 +443,21 @@ func _trait_combat() -> void:
 	check(raised.hp==3 and raised.stats.hp==6 and f.lanes[1][1].stats.hp==5 and R.UNITS.undead.hp==5,
 		"raised undead retain their own maximum HP without changing escorts or base stats")
 	f = Battle.new()
-	f.traits.ranks = {winter=2,shatter=1,frost=1}
+	f.traits.ranks = {winter=2,shatter=3,frost=1}
 	f.add("mage",1,500).special_at = 0
 	a = f.add("brute",1,700)
 	b = f.add("brute",2,700)
+	c = f.add("brute",1,750)
 	_tick(f,70)
-	check(a.frozen_until>f.now and b.frozen_until>f.now and a.hp==9 and b.hp==11,
-		"freeze damages only mage lane while bolt splash reaches adjacent lane")
+	check(a.frozen_until>f.now and b.frozen_until<f.now and a.hp==9 and b.hp==11 and c.hp==8,
+		"shatter scales in the bolt lane and deals one damage in the adjacent lane")
 	c = f.add("monster",1,542)
 	f.damage(f.hero,1,c)
 	check(c.frozen_until==f.now+1000,"frost armor freezes attacker")
 	f = Battle.new()
 	f.traits.ranks = {split=2,ambush=1}
 	f.add("ninja",1,500)
+	check(f.hero.stats.cooldown==2400,"second split rank keeps base throw interval")
 	for lane in 3:
 		f.add("brute",lane,720)
 		f.add("brute",lane,764)
@@ -465,19 +497,37 @@ func _advanced_traits() -> void:
 	_tick(f,25)
 	check(a.hp==3,"third iaido rank extends radius and damage")
 	f = Battle.new()
+	f.traits.ranks = {arc=11}
+	f.add("swordmaster",0,400).special_at = 0
+	a = f.add("brute",0,550,12)
+	b = f.add("brute",1,550,12)
+	_tick(f,25)
+	check(not a.alive and b.hp==17,"late iaido kills a fresh brute only in the swordmaster's lane")
+	f = Battle.new()
 	f.traits.ranks = {twins=3}
 	f.add("necromancer",1,400)
 	f.add("monster",1,460).hp = 2
 	_tick(f,22)
-	check(f.lanes.all(func(row): return row.any(func(u): return u.kind=="undead" and u.hp==7 and u.stats.hp==7 and u.damage==2)),
-		"raise one stronger undead in every lane")
+	check(f.lanes.all(func(row): return row.any(func(u): return u.kind=="undead" and u.hp==7 and u.stats.hp==7 and u.damage==1)),
+		"third rank raises one undead in every lane before the first attack increase")
+	check(f.traits.summon_bonus(4)==1 and f.traits.summon_bonus(11)==2,"twins gain damage every four ranks")
 	f = Battle.new()
 	f.traits.ranks = {winter=3}
 	f.add("mage",1,300).special_at = 0
-	a = f.add("monster",1,1000)
-	b = f.add("monster",2,1000)
+	a = f.add("monster",1,1000,11)
+	b = f.add("monster",2,1000,11)
+	var runner := f.add("runner",0,1000,11)
+	f.damage(b,5)
+	f.damage(runner,2)
 	_tick(f,1)
-	check(a.hp==3 and b.hp==5 and b.frozen_until>f.now,"extra freeze damage stays in mage lane")
+	check(a.hp==9 and b.hp==6 and runner.hp==7,"extra freeze damage stays in mage lane")
+	check(a.frozen_until==f.now+1500 and b.frozen_until==a.frozen_until and runner.frozen_until==f.now+650,
+		"deep freeze lasts longer in the mage lane or at 6 HP, even on a wounded monster")
+	f.damage(runner,1)
+	check(runner.frozen_until==f.now+650,"later damage does not extend an existing freeze")
+	f.hero.special_at = f.now
+	_tick(f,1)
+	check(runner.frozen_until==f.now+1500,"next cast checks the runner's remaining HP again")
 	f = Battle.new()
 	f.traits.ranks = {split=3}
 	f.add("ninja",1,500)
@@ -486,6 +536,8 @@ func _advanced_traits() -> void:
 			f.add("monster",lane,720+i*R.GAP)
 	_tick(f,20)
 	check(f.shots.size()==9,"three stars per lane")
+	check(f.hero.stats.cooldown==2125 and R.UNITS.ninja.cooldown==2400,"faster throws leave base ninja intact")
+	check(f.hero.ready_at==STEP+136*STEP,"third split rank schedules the next throw after 136 ticks")
 
 func _weapons() -> void:
 	for kind in R.WEAPONS:
@@ -508,6 +560,17 @@ func _weapons() -> void:
 			_tick(f,ceili(last_flight/STEP))
 		check(f.lanes[0][0].hp==5-R.WALL[kind].damage,kind+" damage")
 		check(f.lanes[2][0].hp==(4 if kind=="cannon" else 5),kind+" targeting")
+
+	# At 64 Hz a 480 ms reload takes 31 ticks and a 1250 ms reload takes 80.
+	for kind in ["cross","gun"]:
+		var f := Battle.new()
+		f.slots[1] = kind
+		f.add("brute",2,500)
+		var ticks := 31 if kind=="cross" else 80
+		_tick(f,ticks)
+		check(f.last_fired[1]==STEP,kind+" waits for its full reload")
+		_tick(f,1)
+		check(f.last_fired[1]==STEP*(ticks+1),kind+" fires on the first ready tick")
 
 func _speed() -> void:
 	var g := Siege.new()
@@ -549,23 +612,31 @@ func _speed() -> void:
 				g.choose_trait("echo")
 		check(rounds==[[72015.625,19,8,290,4,false],[123156.25,17,4,460,0,true]],
 			"same clear and defeat at speeds %s" % [speeds])
-		# Replay the archer's twelfth round after the reference purchases.
+		# Continue from the archer's eighth clear so breaches and gold carry over.
 		g = Siege.new()
-		g.wave = 11
-		g.plan = R.wave_plan(12)
-		g.gold = 663
+		g.wave = 8
+		g.plan = R.wave_plan(9)
+		g.gold = 575
 		g.field.slots = ["wood","cross"]
-		g.field.attack_level = 3
-		g.traits.ranks = {echo=11}
-		g.queue_hero(1)
-		g.start_round()
-		for frame in 6000:
-			if not g.active:
-				break
-			g.speed = speeds[frame % speeds.size()]
-			g.step(STEP)
-		check(g.choosing and [g.now,g.field.kills,g.field.passed,g.gold,g.field.castle_hp]==
-			[58218.75,78,4,897,6],"late growth and rewards at speeds %s" % [speeds])
+		g.field.attack_level = 2
+		g.traits.ranks = {echo=8}
+		for expected in [[43984.375,54,1,845,11],[50750.0,51,3,400,8],
+				[57875.0,79,2,637,6],[65859.375,81,1,880,5]]:
+			if g.gold>=R.ATTACK_COST:
+				g.upgrade(true)
+			g.queue_hero(1)
+			var start := g.now
+			g.start_round()
+			for frame in 6000:
+				if not g.active:
+					break
+				g.speed = speeds[frame % speeds.size()]
+				g.step(STEP)
+			var finished := g.over if expected[-1]==0 else g.choosing
+			check(finished and [g.now-start,g.field.kills,g.field.passed,g.gold,g.field.castle_hp]==expected,
+				"wave %d growth and rewards at speeds %s" % [g.wave,speeds])
+			if g.choosing:
+				g.choose_trait("echo")
 
 func _campaigns() -> void:
 	# The same weapon and hero can yield different outcomes by changing lanes.

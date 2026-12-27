@@ -171,12 +171,15 @@ func recall() -> void:
 	ready_at = now + delay
 	notify("%s RETURNED • HP %d\nREADY IN %ds" % [hero_kind.to_upper(),hp,delay/1000], "f4d36f")
 
+func _enemy_interval_ms(lane: int) -> int:
+	return R.ENEMY_INTERVALS[wave][lane] if wave in R.ENEMY_INTERVALS else 900
+
 func _spawn() -> void:
 	for i in 3:
 		if next_enemy[i] < plan[i].size() and now >= enemy_due[i]:
 			if field.summon(plan[i][next_enemy[i]], i, wave):
 				next_enemy[i] += 1
-				enemy_due[i] = now + 900
+				enemy_due[i] = now + _enemy_interval_ms(i)
 			else:
 				enemy_due[i] = now + 180
 		if now < soldier_due[i]:
