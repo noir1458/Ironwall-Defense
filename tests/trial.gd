@@ -1,4 +1,5 @@
 extends SceneTree
+const Sim = preload("res://tests/simulation.gd")
 ## Replay an archived tuning experiment without changing the game's live rules.
 const R = preload("res://game/rules.gd")
 const DATA := "res://docs/balance/trials.csv"
@@ -95,6 +96,7 @@ func _initialize() -> void:
 
 func _replay(name: String, hero: String, rows: Array) -> bool:
 	var g := TrialGame.new()
+	g.best_round = 12
 	g.select_hero(hero)
 	g.select_weapon("wood")
 	g.place(0)
@@ -114,6 +116,6 @@ func _replay(name: String, hero: String, rows: Array) -> bool:
 			push_error("%s %s wave %d expected HP %d, got %d" % [name,hero,row.wave,row[hero],g.field.castle_hp])
 			return false
 		if g.choosing:
-			g.choose_trait(g.offers[0])
+			Sim.pick(g,g.traits.TREE[hero][0])
 	print(name," ",hero," castle HP ",g.field.castle_hp)
 	return true

@@ -9,7 +9,7 @@ if [ "${1:-}" = "--balance" ]; then
     exec ./Play.command --headless --script res://tests/balance.gd
 fi
 case "${1:-}" in
-    --fast|--benchmark)
+    --fast|--benchmark|--evolution)
         exec ./Play.command --headless --script res://tests/balance.gd -- "$@" ;;
     --tune)
         shift

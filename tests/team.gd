@@ -11,14 +11,23 @@ const FIELDS := ["hero","weapon","upgrade","branch","lane"]
 # Milliseconds. Specials for archer, swordmaster and mage, attacks for lancer
 # and necromancer, and rank 3+ Split Stars for ninja.
 const PERIODS := {
-	"archer":[10500,10750,11000,11250], "lancer":[1450,1600], "swordmaster":[8500,9000,9250,9400,9500],
-	"necromancer":[1800,1850,1900,2000], "mage":[4750,5000,5100,5150,5200,5250,5300], "ninja":[2050,2075,2125,2150,2175,2200]
+	"archer":[10500,10750,11000,11250], "lancer":[1450,1600], "swordmaster":[8500,9000,9050,9250,9500],
+	"necromancer":[1800,1850,1900,1960], "mage":[4750,5000,5100,5150,5200,5250,5300], "ninja":[2050,2075,2125,2150,2175,2200]
 }
 const SCHEDULES := [
-	{9:[900,1800,650],12:[950,900,1900]},
-	{9:[900,1800,650],12:[1000,900,1950]},
+	R.ENEMY_INTERVALS,
+	{6:R.ENEMY_INTERVALS[6],9:R.ENEMY_INTERVALS[9],10:R.ENEMY_INTERVALS[10],
+		11:R.ENEMY_INTERVALS[11],12:[1000,900,1950]},
 ]
 const TARGET_DAMAGE := [0.17,0.25,0.28,0.30]
+# Each hero plays 54 campaigns. Limit average HP lost before wave 9 to one
+# per hero, even when the roster as a whole is under the early damage cap.
+const MAX_EARLY_PER_HERO := 54
+# A similar number of clears can hide both extremes in a single hero's 54 runs.
+const MAX_FLAWLESS_PER_HERO := 10
+const MAX_WAVE_10_DEFEATS_PER_HERO := 2
+# Compare the worst weapon with the other two combined, per hero.
+const MAX_WAVE_11_EXCESS := 3
 
 func _initialize() -> void:
 	var jobs := mini(8,OS.get_processor_count())
@@ -126,7 +135,7 @@ func _combine(pool: Dictionary, selected: Array, out: Array) -> void:
 # HP is capped at zero by the game. A defeat contributes its actual loss once,
 # and contributes nothing to subsequent waves it didn't reach.
 static func summarize(hero: String, period: int, runs: Array) -> Dictionary:
-	var s := {hero=hero,period=period,clears=0,hp=0.0,flawless=0,early=0,
+	var s := {hero=hero,period=period,clears=0,hp=0.0,flawless=0,early=0,wave11_by_weapon=[0,0,0],
 		weapons=[0,0,0],weapon_hp=[0,0,0],damage=[0,0,0,0],defeats=[0,0,0,0],
 		fixed=[0,0],fixed_loss=[0,0],fixed_damage=[0,0,0,0],fixed_ok=true}
 	var ids := {}
@@ -161,6 +170,8 @@ static func summarize(hero: String, period: int, runs: Array) -> Dictionary:
 		if run.hp.size()!=Sim.LAST_WAVE:
 			if hp>0:
 				return {}
+			if run.hp.size()==11:
+				s.wave11_by_weapon[weapon] += 1
 			if fixed and run.hp.size()<Sim.LAST_WAVE-1:
 				s.fixed_ok = false
 		s.hp += hp/54.0
@@ -190,7 +201,11 @@ static func score(selected: Array) -> Dictionary:
 	for s in selected:
 		result.periods[s.hero] = s.period
 		result.heroes.append(s.clears)
-		result.acceptable = result.acceptable and s.fixed_ok
+		var worst: int = s.wave11_by_weapon.max()
+		var others: int = s.defeats[2]-worst
+		result.acceptable = result.acceptable and s.fixed_ok and s.early<=MAX_EARLY_PER_HERO and (
+			s.flawless<=MAX_FLAWLESS_PER_HERO and s.defeats[1]<=MAX_WAVE_10_DEFEATS_PER_HERO and
+			worst-others<=MAX_WAVE_11_EXCESS)
 		for key in ["clears","flawless","early"]:
 			result[key] += s[key]
 		for key in ["weapons","weapon_hp","damage","defeats","fixed","fixed_loss","fixed_damage"]:
@@ -203,15 +218,17 @@ static func score(selected: Array) -> Dictionary:
 	var fixed_gap := absi(result.fixed[0]-result.fixed[1])
 	var hero_gap: int = result.heroes.max()-result.heroes.min()
 	loss += hero_gap*1.5 + weapon_gap + hp_gap/18.0
-	loss += abs(result.clears-216)*0.7 + maxi(0,result.early-129)*0.1
+	loss += abs(result.clears-216)*0.7
 	loss += _curve_loss(result.damage) + 0.35*_curve_loss(result.fixed_damage)
 	loss += fixed_gap*2 + abs(result.fixed_loss[0]-result.fixed_loss[1])*0.2
 	result.loss = snappedf(loss,0.001)
 	var total: int = result.damage.reduce(func(a,b): return a+b)
-	# The previous 324 runs had an eight-win spread, with total HP ranging
-	# from 430 to 532 per weapon. Avoid masking a regression in the original 24.
-	result.acceptable = result.acceptable and weapon_gap<=8 and hp_gap<=102 and fixed_gap<=1 and (
-		abs(result.clears-216)<=16 and hero_gap<=16 and total>0 and
+	# A low-HP defeat can have very little effect on the damage curve.
+	# Check the share of defeats separately, counting each campaign once.
+	var late_defeats: int = result.defeats.reduce(func(a,b): return a+b)
+	result.acceptable = result.acceptable and weapon_gap<=8 and hp_gap<=99 and fixed_gap<=1 and (
+		abs(result.clears-216)<=16 and hero_gap<=5 and total>0 and
+		result.early<=129 and 3*result.defeats[3]<=2*late_defeats and
 		result.damage[0]>=0.13*total and result.damage[3]<=0.32*total)
 	return result
 

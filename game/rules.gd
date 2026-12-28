@@ -9,7 +9,12 @@ const GAP := 44.0
 const CONTACT := 42.0
 const SLOT_Y := [310, 418]
 const HEROES := ["archer", "lancer", "swordmaster", "necromancer", "mage", "ninja"]
-const SKILLS := ["RAIN %s", "PIERCE + FLANK", "IAIDO %s", "RAISE", "FREEZE %s", "3 SHURIKEN"]
+const UNLOCK_AT := {"archer":0, "swordmaster":0, "lancer":3, "mage":6, "ninja":9, "necromancer":12}
+const KO_NAMES := {
+	"archer":"궁수", "lancer":"창기병", "swordmaster":"검객", "necromancer":"강령술사", "mage":"마법사", "ninja":"닌자",
+	"wood":"나무 화살", "cross":"석궁", "gun":"화승총", "cannon":"대포",
+	"monster":"괴물", "runner":"돌진병", "brute":"중장갑병", "boss":"보스"
+}
 const FLANK_RANGE := 200.0
 const WEAPONS := ["wood", "cross", "gun", "cannon"]
 const SPAWN_COST := 500
@@ -22,9 +27,10 @@ const HP_PER_TIER := {"monster":2, "runner":1, "brute":4, "boss":9}
 const RUNNER_HP_BONUS := {10:3, 11:3, 12:2}
 # Minimum delays in ms, from the top lane to the bottom lane.
 const ENEMY_INTERVALS := {
-	9: [900, 1800, 650],
-	10: [900, 900, 1025],
-	11: [1300, 1300, 900],
+	6: [1025, 1250, 900],
+	9: [900, 1800, 575],
+	10: [900, 900, 925],
+	11: [1300, 1000, 900],
 	12: [950, 900, 1900],
 }
 const CASTLE_HP := 12
@@ -37,12 +43,12 @@ const UNITS := {
 	"monster": {hp=5, damage=1, speed=54, reach=46, cooldown=820, attack="jump"},
 	"runner": {hp=3, damage=1, speed=86, reach=44, cooldown=600, attack="jump"},
 	"brute": {hp=12, damage=2, speed=34, reach=48, cooldown=1250, attack="jump"},
-	"undead": {hp=5, damage=1, speed=50, reach=46, cooldown=900, attack="jump"},
+	"undead": {hp=5, damage=1, speed=53, reach=51, cooldown=925, attack="jump"},
 	"boss": {hp=15, damage=1, speed=54, reach=46, cooldown=820, attack="slam"},
 	"archer": {hp=20, damage=3, speed=48, reach=HALF/2, cooldown=2000, attack="shoot", special=11000},
 	"lancer": {hp=30, damage=3, speed=72, reach=68, cooldown=1600, attack="thrust"},
-	"swordmaster": {hp=30, damage=9, speed=64, reach=60, cooldown=2400, attack="combo", special=9250},
-	"necromancer": {hp=25, damage=2, speed=50, reach=76, cooldown=2000, attack="claw"},
+	"swordmaster": {hp=30, damage=9, speed=64, reach=60, cooldown=2400, attack="combo", special=9050},
+	"necromancer": {hp=25, damage=2, speed=63, reach=69, cooldown=1850, attack="claw"},
 	"mage": {hp=20, damage=2, speed=46, reach=HALF/2, cooldown=2000, attack="shoot", special=5150},
 	"ninja": {hp=20, damage=2, speed=68, reach=350.0, cooldown=2400, attack="throw"}
 }
@@ -92,6 +98,11 @@ static func enemy_stats(kind: String, wave: int) -> Dictionary:
 # Each row is an ordered queue. The scout view and the spawner share this plan.
 static func wave_plan(wave: int) -> Array:
 	var rows := standard_wave_plan(wave)
+	if wave == 6:
+		# Trade the sixth top runner for the first middle monster. This
+		# breaks the rush and gives the center an early low-HP target.
+		rows[0][5] = "monster"
+		rows[1][0] = "runner"
 	if wave == 9:
 		# The bottom lane gets its first defender last. Break up the two
 		# rushes with a slower unit at the end of each set.
@@ -99,6 +110,11 @@ static func wave_plan(wave: int) -> Array:
 		for i in range(10, rush.size(), 11):
 			rush[i] = "monster"
 		return [rows[0], rows[2], rows[1]]
+	if wave == 10:
+		# Put the first brute second in the center during the bottom rush.
+		# The runner takes its old place at the end of the set.
+		rows[1][1] = "brute"
+		rows[1][8] = "runner"
 	if wave == 12:
 		# Break up the middle group of seven without removing a kill or its bounty.
 		rows[0][7+4] = "monster"

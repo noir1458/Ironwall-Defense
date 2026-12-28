@@ -11,13 +11,13 @@ const EXPECTED := {
 const SPEEDS := {"4x":[4], "1x":[1], "2x":[2], "mixed":[1,4,2,4]}
 const SWITCH_AT_MS := [6000,14000,26000]
 const CAMPAIGN_HP := {
-	"shop":[12,8,3,0], "shop_top":[12,8,3,3], "gun_attack":[12,9,8,8], "cannon_attack":[12,12,12,10],
+	"shop":[12,6,1,0], "shop_top":[12,6,1,1], "gun_attack":[10,8,7,7], "cannon_attack":[9,6,6,4],
 }
 const CAMPAIGN_FINAL := {
-	"shop":[65,3,823,0,51828.125],
-	"shop_top":[82,0,874,3,64500.0],
-	"gun_attack":[82,0,791,8,64921.875],
-	"cannon_attack":[80,2,603,10,83500.0],
+	"shop":[58,1,792,0,44359.375],
+	"shop_top":[82,0,864,1,64500.0],
+	"gun_attack":[82,0,786,7,64921.875],
+	"cannon_attack":[80,2,573,4,78421.875],
 }
 var folder := ProjectSettings.globalize_path("res://reports")
 var record_path: String
@@ -155,6 +155,7 @@ func _run() -> void:
 	record_path = folder.path_join("record-%d.cfg" % Time.get_ticks_usec())
 	if "--campaign" in OS.get_cmdline_user_args():
 		for mode in CAMPAIGN_HP:
+			_unlocked_record()
 			await _campaign(mode)
 			if FileAccess.file_exists(record_path):
 				DirAccess.remove_absolute(record_path)
@@ -166,8 +167,26 @@ func _run() -> void:
 			await _play_strategy(strategy,mode)
 		DirAccess.remove_absolute(record_path)
 	if "--heroes" in OS.get_cmdline_user_args():
+		_unlocked_record()
 		await _hero_gallery()
+		DirAccess.remove_absolute(record_path)
 	_finish("results.json")
+
+func _unlocked_record() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("siege","best_round",12)
+	check(cfg.save(record_path)==OK,"write legacy record for six-hero checks")
+
+func _choose_card(id: String) -> void:
+	if id not in game.offers:
+		var before: Array = game.offers.duplicate()
+		await _click(806,599)
+		check(game.offers!=before and game.choosing,"redraw replaces cards without selecting")
+		check(game.reserve.is_empty(),"free redraw spent")
+	var index: int = game.offers.find(id)
+	check(index>=0,"reachable choice "+id)
+	if index>=0:
+		await _click(316+index*324,512)
 
 func _finish(filename: String) -> void:
 	var file := FileAccess.open(folder.path_join(filename),FileAccess.WRITE)
@@ -248,7 +267,7 @@ func _campaign(mode: String) -> void:
 		if cannon and wave==3:
 			check(captured,"cannon fires at three lanes in one volley")
 		var attack := mode.ends_with("_attack") and wave%2==0
-		await _click(640 if attack else 316,512)
+		await _choose_card(game.traits.TREE[hero][1 if attack else 0])
 		check(not game.choosing and game.traits.points(hero)==wave,"choose campaign trait")
 		if wave==12:
 			await _click(890,25)
@@ -267,11 +286,26 @@ func _play_strategy(strategy: String, mode: String) -> void:
 		check(game.best_round==0,"fresh test record")
 		if capture:
 			print("Window ",root.size, ", world ",root.content_scale_size, ", transform ",root.get_final_transform())
+			check(game.language=="ko","default Korean")
 			await _save("initial")
+			await _click(740,25)
+			await _click(893,94)
+			check(game.hero_kind=="archer" and not game.is_unlocked("mage"),"locked hero cannot be selected")
+			await _save("heroes-locked")
+			await _click(590,25)
+			await _click(1222,28)
+			check(game.language=="en","switch to English")
+			await _save("initial-en")
 			await _window_checks()
 			await _check_health_bars()
 	else:
 		check(game.best_round==(1 if strategy=="wood" else 3),"load best clear from disk")
+		if capture and strategy=="wood":
+			check(game.language=="en","language kept after best update and reopening")
+			await _click(1146,28)
+			check(game.language=="ko" and game.best_round==1,"return to Korean keeps best")
+		if strategy=="archer":
+			check(game.is_unlocked("lancer") and not game.is_unlocked("mage"),"first boss unlock persisted")
 		await _click(405,94)
 		check(game.selected == "wood", "wood selection")
 		await _click(137,310)
@@ -367,7 +401,49 @@ func _play_strategy(strategy: String, mode: String) -> void:
 			await _check_restart()
 		else:
 			await _check_upgrades(strategy)
+			if strategy=="archer":
+				await _evolve_archer()
 	await _close()
+
+func _evolve_archer() -> void:
+	check(game.traits.rank("hail")==1,"learn first archer skill")
+	await _set_speed(4)
+	for wave in range(4,7):
+		if game.gold>=200 and game.field.slots[1]=="":
+			await _click(590,25)
+			await _click(575,94)
+			await _click(137,418)
+		await _click(610,360)
+		await _click(640,630)
+		for tick in 2200:
+			if not game.active:
+				break
+			await process_frame
+		check(game.choosing and game.wave==wave,"progression wave %d" % wave)
+		if not game.choosing:
+			return
+		if wave==6:
+			check(game.unlocked_hero=="mage" and "hail" in game.offers,"second boss and evolution")
+			await _save("evolution")
+			await _click(474,599)
+			await _save("tree-before")
+			await _click(640,654)
+		await _choose_card("hail" if wave==6 else "echo")
+	check(game.traits.rank("hail")==2 and game.traits.rank("echo")==4,"evolved archer")
+	await _click(890,25)
+	await _click(531,92)
+	check(scene.get_node("HUD").show_tree,"open learned skill tree")
+	await _save("skill-tree")
+	await _click(1222,28)
+	await _save("skill-tree-en")
+	await _click(640,654)
+	await _click(1031,28)
+	check(scene.get_node("HUD").show_tree,"skill tree tab button")
+	await _click(640,654)
+	await _click(740,25)
+	await _click(893,94)
+	check(game.hero_kind=="mage" and game.traits.points("mage")==0,"newly unlocked hero immediately available")
+	await _save("heroes-unlocked")
 
 func _pick_trait(strategy: String, capture: bool, record: Dictionary) -> void:
 	var hero: String = game.hero_kind
@@ -376,8 +452,14 @@ func _pick_trait(strategy: String, capture: bool, record: Dictionary) -> void:
 		card = 1
 	elif strategy=="idle" or game.wave==3:
 		card = 2
-	check(game.offers.size()==3 and game.offers==game.traits.TREE[hero],"all cards belong to selected hero")
-	var id: String = game.offers[card]
+	check(game.offers.size()==3 and game.offers.all(func(x): return game.traits.root_for(x) in game.traits.TREE[hero]),"all cards belong to selected hero")
+	var id: String = game.traits.TREE[hero][card]
+	if strategy=="archer" and game.wave==3:
+		id = "hail"
+	if strategy=="wood" and game.wave==3:
+		check(game.unlocked_hero=="lancer","first boss unlock")
+		if capture:
+			await _save("new-unlock")
 	var rank_after: int = game.traits.rank(id)+1
 	if capture:
 		var hud = scene.get_node("HUD")
@@ -388,9 +470,9 @@ func _pick_trait(strategy: String, capture: bool, record: Dictionary) -> void:
 			"reward blocks shop and round start")
 		if strategy=="archer":
 			await _save("traits-archer%d" % game.wave)
-		if hero=="mage" and game.wave==2:
-			await _save("traits-mage")
-	await _click(316+card*324,512)
+		if hero=="swordmaster" and game.wave==2:
+			await _save("traits-swordmaster")
+	await _choose_card(id)
 	check(not game.choosing and game.traits.rank(id)==rank_after and game.gold==record.gold and
 		game.hero_lane==-1 and game.field.attack_level==0 and game.speed_level==0,"pick exactly one free trait")
 	record.hero = hero
@@ -398,12 +480,12 @@ func _pick_trait(strategy: String, capture: bool, record: Dictionary) -> void:
 	record.rank_after = rank_after
 	if strategy=="wood" and game.wave==1:
 		await _click(740,25)
-		await _click(893,94)
-		check(game.hero_kind=="mage" and game.traits.points("mage")==0,"new hero starts with no traits")
+		await _click(629,94)
+		check(game.hero_kind=="swordmaster" and game.traits.points("swordmaster")==0,"new hero starts with no traits")
 	if strategy=="archer" and game.wave==2:
 		await _click(740,25)
-		await _click(893,94)
-		check(game.hero_kind=="mage" and game.traits.points("mage")==0,"echo is archer-only")
+		await _click(629,94)
+		check(game.hero_kind=="swordmaster" and game.traits.points("swordmaster")==0,"echo is archer-only")
 		await _click(365,94)
 		await _click(890,25)
 		check(scene.get_node("HUD").tab==3 and game.hero_kind=="archer" and game.traits.rank("echo")==2,
@@ -424,6 +506,7 @@ func _check_restart() -> void:
 		"game over blocks other controls")
 	await _click(640,449)
 	game = scene.game
+	check(game.language=="en","restart retains language")
 	check(not game.over and not game.active and game.wave==0 and game.best_round==1 and game.gold==100
 		and game.field.castle_hp==12 and game.speed==1 and game.field.lanes==[[],[],[]],"fresh game after restart")
 	check(not game.choosing and game.traits.ranks.is_empty() and game.hp==game.R.UNITS.archer.hp,

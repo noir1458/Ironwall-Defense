@@ -1,4 +1,5 @@
 extends SceneTree
+const Sim = preload("res://tests/simulation.gd")
 
 const Siege = preload("res://game/siege.gd")
 const Battle = preload("res://game/battle.gd")
@@ -15,6 +16,8 @@ func check(condition: bool, what: String) -> void:
 
 func _initialize() -> void:
 	_waves()
+	_necromancer_opening()
+	_necromancer_cannon()
 	_growth()
 	_castle()
 	_shop()
@@ -22,6 +25,8 @@ func _initialize() -> void:
 	_combat()
 	_base_heroes()
 	_traits()
+	_progression()
+	_skill_combat()
 	_trait_combat()
 	_advanced_traits()
 	_team_search()
@@ -75,9 +80,16 @@ func _waves() -> void:
 	check(third[0].count("brute")==2 and third[1][0]=="boss" and third[2].count("runner")==6,
 		"heavy, boss and fast lanes in round 3")
 	check(R.wave_plan(5)[1].count("runner")==11 and R.wave_plan(8)[0].count("brute")==6,"later reinforcements")
+	var sixth := R.wave_plan(6)
+	check(sixth[0][5]=="monster" and sixth[0].count("runner")==21
+		and sixth[1][0]=="runner" and sixth[1].count("runner")==1
+		and sixth[1].count("brute")==4 and sixth[2][0]=="boss","wave 6 split rush")
 	var ninth := R.wave_plan(9)
 	check(ninth[1].count("brute")==6 and ninth[2].count("runner")==20
 		and ninth[2][10]=="monster" and ninth[2][21]=="monster","two bottom rushes at wave 9")
+	var tenth := R.wave_plan(10)
+	check(tenth[1][1]=="brute" and tenth[1][8]=="runner"
+		and tenth[1].count("brute")==2 and tenth[1].count("runner")==8,"wave 10 early center brute")
 	var eleventh := R.wave_plan(11)
 	check(eleventh[0].count("runner")==33 and eleventh[1].count("brute")==9
 		and eleventh[2].count("monster")==12 and eleventh[2].count("brute")==3,"wave 11 flanks")
@@ -85,10 +97,13 @@ func _waves() -> void:
 	check(twelfth[0].count("brute")==8 and twelfth[0][11]=="monster"
 		and twelfth[1][0]=="boss" and twelfth[2].count("runner")==33,"wave 12 lighter middle group")
 	var intervals := {
-		9:[900.0,1800.0,650.0], 10:[900.0,900.0,1025.0],
-		11:[1300.0,1300.0,900.0], 12:[950.0,900.0,1900.0],
+		6:[1025.0,1250.0,900.0],
+		9:[900.0,1800.0,575.0],
+		10:[900.0,900.0,925.0],
+		11:[1300.0,1000.0,900.0],
+		12:[950.0,900.0,1900.0],
 	}
-	for wave in [8,9,10,11,12,13]:
+	for wave in [5,6,7,8,9,10,11,12,13]:
 		var g := Siege.new()
 		g.wave = wave-1
 		g.plan = R.wave_plan(wave)
@@ -98,6 +113,72 @@ func _waves() -> void:
 	var f := Battle.new()
 	check(f.summon("monster",0) and not f.summon("runner",0) and f.summon("runner",1),
 		"occupied cave delays only its own lane")
+
+func _necromancer_opening() -> void:
+	# The escort used to take the second kill, delaying the first raise
+	# until after the top rush had already reached the castle.
+	var g := Siege.new()
+	g.wave = 5
+	g.plan = R.wave_plan(6)
+	g.field.slots = ["wood","cannon"]
+	g.gold = R.SPAWN_COST
+	g.upgrade(false)
+	g.traits.ranks = {"twins":3,"escort":1,"harvest":1}
+	g.best_round = 12
+	g.select_hero("necromancer")
+	g.queue_hero(1)
+	g.start_round()
+	g.step(12000)
+	check(g.field.lanes[0].any(func(u): return u.kind=="undead"),"wave 6 early raise covers top lane")
+	g.step(120000)
+	check(g.choosing and g.field.castle_hp==R.CASTLE_HP,"wave 6 cannon and escort protect castle")
+
+	# The gun and speed-first build used to lose the bottom lane at 31.125 s
+	# while the necromancer was still trying to land a kill on the top lane.
+	g = Siege.new()
+	g.wave = 9
+	g.plan = R.wave_plan(10)
+	g.field.slots = ["wood","gun"]
+	g.gold = R.SPAWN_COST
+	g.upgrade(false)
+	g.field.attack_level = 2
+	g.traits.ranks = {"twins":9}
+	g.best_round = 12
+	g.select_hero("necromancer")
+	g.queue_hero(0)
+	g.start_round()
+	g.step(29000)
+	check(g.field.lanes[2].any(func(u): return u.kind=="undead"),"wave 10 top kill protects bottom before rush")
+	g.step(120000)
+	check(g.choosing and g.field.castle_hp==R.CASTLE_HP,"wave 10 gun and speed-first hold all lanes")
+
+func _necromancer_cannon() -> void:
+	# Center and armor policies both deploy in the middle on wave 11.
+	# Exercise each distinct build that used to fall before its first raise.
+	for ranks in [{"twins":10}, {"twins":5,"harvest":5}, {"twins":5,"harvest":2,"escort":3}]:
+		var g := Siege.new()
+		g.wave = 10
+		g.plan = R.wave_plan(11)
+		g.field.slots = ["wood","cannon"]
+		if ranks.has("escort"):
+			g.field.attack_level = 3
+		else:
+			g.gold = R.SPAWN_COST
+			g.upgrade(false)
+			g.field.attack_level = 2
+		g.traits.ranks = ranks
+		g.best_round = 12
+		g.select_hero("necromancer")
+		g.queue_hero(1)
+		g.start_round()
+		# The escort takes the second kill. Its first raise comes later.
+		var deadline := 29000 if ranks.has("escort") else 16000
+		g.step(deadline)
+		for lane in [0,2]:
+			check(g.field.lanes[lane].any(func(u): return u.kind=="undead"),
+				"wave 11 cannon supports lane %d by %d ms with %s" % [lane,deadline,ranks])
+		g.step(280000)
+		check(g.choosing and g.field.castle_hp==R.CASTLE_HP,"wave 11 cannon holds both flanks with %s" % ranks)
 
 func _growth() -> void:
 	for row in [[3,5,3,12,15,0],[4,7,4,16,24,5],[6,7,4,16,24,5],
@@ -209,6 +290,7 @@ func _deployment() -> void:
 	g = Siege.new()
 	g.start_round()
 	g.queue_hero(0)
+	g.best_round = 12
 	g.select_hero("mage")
 	check(g.hero_status == "ready","switch cancels queue")
 	g.queue_hero(1)
@@ -310,6 +392,7 @@ func _base_heroes() -> void:
 	var g := Siege.new()
 	check(g.hp==20,"starting archer has ranged HP")
 	for hero in R.HEROES:
+		g.best_round = 12
 		g.select_hero(hero)
 		var base := 30 if hero in ["lancer","swordmaster"] else (25 if hero=="necromancer" else 20)
 		check(g.hp==base and R.UNITS[hero].hp==base,"base HP for "+hero)
@@ -351,6 +434,7 @@ func _traits() -> void:
 	g.gold = 1700
 	for hero in R.HEROES:
 		var base_hp: int = R.UNITS[hero].hp
+		g.best_round = 12
 		g.select_hero(hero)
 		_clear_one(g)
 		check(g.choosing and g.offers.size()==3 and g.offers==g.traits.TREE[hero],"three choices for "+hero)
@@ -395,6 +479,163 @@ func _traits() -> void:
 		"wall and soldier upgrades still cost gold")
 	g = Siege.new()
 	check(g.traits.ranks.is_empty() and g.hp==R.UNITS.archer.hp,"new run starts with base hero")
+
+func _progression() -> void:
+	var g := Siege.new()
+	g.queue_hero(1)
+	g.select_hero("mage")
+	check(g.hero_kind=="archer" and g.hero_lane==1,"locked choice preserves reservation")
+	check(g.is_unlocked("swordmaster") and not g.is_unlocked("lancer"),"starter roster")
+	for hero in ["lancer","mage","ninja","necromancer"]:
+		var target: int = R.UNLOCK_AT[hero]
+		g.wave = target-1
+		g.best_round = g.wave
+		check(not g.is_unlocked(hero),"locked before round %d" % target)
+		_clear_one(g)
+		check(g.unlocked_hero==hero and g.is_unlocked(hero),"unlock on clear "+hero)
+		g.choose_trait(g.offers[0])
+		g.select_hero(hero)
+		check(g.hero_kind==hero and g.unlocked_hero=="","new pick available "+hero)
+	g = Siege.new()
+	g.best_round = 12
+	g.wave = 2
+	_clear_one(g)
+	check(g.unlocked_hero.is_empty(),"no duplicate unlock")
+	for hero in R.HEROES:
+		for root in g.traits.TREE[hero]:
+			g = Siege.new()
+			g.best_round = 12
+			g.select_hero(hero)
+			var id: String = g.traits.SKILL[root]
+			for language in ["ko","en"]:
+				check(g.traits.title(id,1,language)!=g.traits.title(id,2,language) and
+					g.traits.description(id,1,language)!=g.traits.description(id,2,language) and
+					g.traits.description(root,4,language)!="","localized upgrades "+id+language)
+			for index in 6:
+				_clear_one(g)
+				var skill := index in [2,5]
+				check((id in g.offers)==skill,"prerequisites for %s at reward %d" % [id,index+1])
+				if skill:
+					var missing: String = root
+					g.choose_trait(missing)
+					check(g.choosing and g.traits.points(hero)==index,"cannot take hidden choice "+id)
+				Sim.pick(g,id if skill else root)
+			check(g.traits.rank(id)==2 and g.traits.points(hero)==6 and
+				g.traits.available_skills(hero).is_empty(),"evolution capped "+id)
+		# All six eligible cards must be reachable without duplicate choices.
+		g.traits.ranks.clear()
+		for root in g.traits.TREE[hero]:
+			g.traits.ranks[root] = 2
+		_clear_one(g)
+		var first := g.offers.duplicate()
+		var second := g.reserve.duplicate()
+		g.redraw()
+		g.redraw()
+		var pool := first+second
+		check(second.size()==3 and g.offers==second and g.reserve.is_empty() and
+			pool.all(func(id): return pool.count(id)==1),"one redraw covers six choices "+hero)
+		g.choose_trait(first[0])
+		check(g.choosing,"replaced card cannot be chosen "+hero)
+		g.choose_trait(second[0])
+		check(not g.choosing and g.traits.points(hero)==7,"one reward after redraw "+hero)
+
+func _skill_combat() -> void:
+	for tier in [1,2]:
+		var f := Battle.new()
+		f.traits.ranks = {hail=tier,fork=tier,siphon=tier}
+		var h := f.add("archer",1,300)
+		h.hp = 10
+		var a := f.add("runner",1,400)
+		var b := f.add("brute",1,444)
+		var c := f.add("brute",1,488)
+		h.start("shoot",a)
+		f._impact(h)
+		f.now = 1000
+		f._advance_missiles()
+		check(h.hp==10+tier and b.hp==9 and c.hp==(9 if tier==2 else 12),"fork arrows and healing")
+		b.hp = 6
+		f._rain()
+		f.now = 2000
+		f._advance_missiles()
+		check(b.frozen_until==f.now+100*tier,"rain freeze")
+		f = Battle.new()
+		f.traits.ranks = {parry=tier,impale=tier,skewer=tier}
+		h = f.reinforce("lancer",1)
+		a = f.add("brute",1,h.x+50)
+		b = f.add("brute",0,h.x+50)
+		h.start("thrust",a)
+		f._impact(h)
+		check(a.hp==9-3*tier and b.frozen_until==100*tier,"skewer and flank freeze")
+		for i in 2*tier:
+			f.damage(h,3,a)
+		check(h.hp==30,"parry budget")
+		f.remove(h)
+		h = f.reinforce("lancer",1)
+		f.damage(h,3,a)
+		check(h.hp==27,"recall does not refill parry")
+		f.begin_round()
+		f.damage(h,3,a)
+		check(h.hp==27,"new round refills parry")
+		f = Battle.new()
+		f.traits.ranks = {cleave=1,whirl=tier,revive=tier,shock=tier}
+		h = f.add("swordmaster",1,300)
+		for j in 4:
+			f.add("brute",1,350+44*j)
+		h.start("combo")
+		f._impact(h)
+		check(f.lanes[1][3].hp==9 and f.lanes[1][4].hp==(9 if tier==2 else 12),"expanded cleave")
+		a = f.add("brute",0,330)
+		h.start("iaido")
+		f._impact(h)
+		check(a.frozen_until==300*tier,"iaido freeze")
+		check(not f.damage(h,100) and h.hp==9*tier and f.damage(h,100),"revive exactly once")
+		f = Battle.new()
+		f.traits.ranks = {escort=1,guard=tier,drain=tier,legion=tier}
+		h = f.reinforce("necromancer",1)
+		check(f.lanes[1][1].hp==5+5*tier and f.lanes[1][1].stats.hp==5+5*tier and
+			f.lanes[2].size()+f.lanes[0].size()==tier,"escort and other lanes")
+		h.hp = 10
+		a = f.add("brute",1,h.x+50)
+		h.start("claw",a)
+		f._impact(h)
+		check(h.hp==10+tier,"claw drain on nonlethal hit")
+		f.remove(h)
+		f.reinforce("necromancer",1)
+		check(f.lanes[0].size()+f.lanes[2].size()==tier,"no extra legion on redeployment")
+		f = Battle.new()
+		f.traits.ranks = {winter=2,blizzard=tier,shatter=1,nova=tier,frost=1,ice=tier}
+		h = f.add("mage",1,300)
+		h.special_at = 0
+		a = f.add("brute",0,400)
+		b = f.add("brute",0,530)
+		c = f.add("brute",0,570)
+		a.hp = 6
+		f._special()
+		check(a.hp==6-tier and b.hp==12,"blizzard hits only front of other lanes")
+		f._launch("mage",h.pos(),a,2)
+		f.now = 2000
+		f._advance_missiles()
+		check(b.hp==11 and c.hp==12-int(tier==2),"splash radius")
+		f.damage(h,1,a)
+		check(b.frozen_until==2000+tier*500 and a.frozen_until==3000,"ice wall preserves longer freeze")
+		f = Battle.new()
+		f.traits.ranks = {smoke=tier,mist=tier,venom=tier}
+		a = f.add("monster",1,400)
+		b = f.add("boss",0,500)
+		h = f.reinforce("ninja",1)
+		check(a.frozen_until==1500 and b.frozen_until==(1500 if tier==2 else 0),"smoke reach")
+		f.remove(h)
+		f.now = 2000
+		h = f.reinforce("ninja",1)
+		check(a.frozen_until==1500,"smoke only on first deployment")
+		c = f.add("brute",1,555)
+		f._launch("ninja",h.pos(),c,2)
+		for enemy in [a,b]:
+			enemy.hp = 2+tier
+			f._launch("ninja",h.pos(),enemy,2)
+		f.now = 3000
+		f._advance_missiles()
+		check(not a.alive and b.hp==tier and c.frozen_until==3000+tier*75 and b.frozen_until<3000,"venom excludes boss and stars freeze")
 
 func _trait_combat() -> void:
 	var f := Battle.new()
@@ -481,6 +722,7 @@ func _trait_combat() -> void:
 		f.lanes[1][2].hp==7 and f.lanes[2][1].hp==10,"split stars and extra damage in ninja lane")
 	var g := Siege.new()
 	g.traits.ranks = {vanish=1}
+	g.best_round = 12
 	g.select_hero("ninja")
 	g.queue_hero(0)
 	g.start_round()
@@ -603,6 +845,7 @@ func _team_search() -> void:
 	check(s.fixed_ok and s.fixed==[2,2] and s.fixed_damage==[4,8,8,8],"fixed strategies counted as a subset")
 	runs[0].hp = [12,12,12,12,12,12,12,12,11,6,0]
 	check(Team.summarize("archer",10000,runs).fixed_ok,"wave 11 defeat has no invented wave 12")
+	check(Team.summarize("archer",10000,runs).wave11_by_weapon==[7,6,6],"wave 11 losses use the second wall slot")
 	runs[0].hp = [12,12,12,12,12,12,12,12,11,0]
 	check(not Team.summarize("archer",10000,runs).fixed_ok,"fixed builds must reach wave 11")
 	runs[1] = runs[0]
@@ -615,6 +858,49 @@ func _team_search() -> void:
 		member.damage = [80,117,131,140]
 		roster.append(member)
 	check(Team.score(roster).acceptable,"admit a balanced roster")
+	roster[0].defeats = [0,0,5,13]
+	roster[0].wave11_by_weapon = [1,0,4]
+	check(Team.score(roster).acceptable,"allow three more wave 11 defeats than the other weapons combined")
+	roster[0].wave11_by_weapon = [0,0,5]
+	check(not Team.score(roster).acceptable,"reject five wave 11 defeats on cannon alone")
+	roster[0].wave11_by_weapon = [0,5,0]
+	check(not Team.score(roster).acceptable,"moving all wave 11 defeats to gun is still a regression")
+	roster[0].wave11_by_weapon = [6,5,5]
+	roster[0].flawless = 10
+	roster[0].defeats = [0,2,16,0]
+	check(Team.score(roster).acceptable,"allow both per-hero limits at the boundary")
+	roster[0].flawless = 11
+	check(not Team.score(roster).acceptable,"reject too many flawless clears for one hero")
+	roster[0].flawless = 0
+	roster[0].defeats = [0,3,15,0]
+	roster[0].wave11_by_weapon = [5,5,5]
+	check(not Team.score(roster).acceptable,"reject wave 10 losses concentrated on one hero")
+	roster[0].defeats = [0,0,18,0]
+	roster[0].wave11_by_weapon = [6,6,6]
+	roster[0].early = 54
+	check(Team.score(roster).acceptable,"allow one early HP lost per campaign for one hero")
+	roster[0].early = 55
+	check(not Team.score(roster).acceptable,"reject concentrated early damage below the roster cap")
+	for member in roster:
+		member.early = 22
+	check(not Team.score(roster).acceptable,"reject excess early breaches")
+	for member in roster:
+		member.early = 0
+	for member in roster:
+		member.defeats = [0,2,4,12]
+		member.wave11_by_weapon = [1,2,1]
+	check(Team.score(roster).acceptable,"allow exactly two thirds of late defeats in wave 12")
+	roster[0].defeats = [0,2,3,13]
+	roster[0].wave11_by_weapon = [1,1,1]
+	check(not Team.score(roster).acceptable,"balanced damage can still hide a final wave defeat spike")
+	roster[0].defeats = [0,2,4,12]
+	roster[0].wave11_by_weapon = [1,2,1]
+	roster[0].clears = 30
+	check(not Team.score(roster).acceptable,"reject a wider hero gap")
+	roster[0].clears = 36
+	roster[0].weapon_hp[2] += 100
+	check(not Team.score(roster).acceptable,"reject unequal weapon HP even with equal wins")
+	roster[0].weapon_hp[2] -= 100
 	roster[0].fixed[1] = 0
 	check(not Team.score(roster).acceptable,"aggregate wins must not hide a weak fixed weapon")
 	roster[0].fixed[1] = 2
@@ -724,7 +1010,7 @@ func _speed() -> void:
 	g.speed = 4
 	g.step(STEP)
 	check(not g.active and g.now==STEP,"stop on the exact clear tick")
-	g.choose_trait("echo")
+	Sim.pick(g,"echo")
 	g.start_round()
 	g.step(STEP / 8)
 	check(g.active and g.now==STEP,"no extra time carried to the next round")
@@ -742,7 +1028,7 @@ func _speed() -> void:
 				g.step(STEP)
 			rounds.append([g.now,g.field.kills,g.field.passed,g.gold,g.field.castle_hp,g.over])
 			if g.choosing:
-				g.choose_trait("echo")
+				Sim.pick(g,"echo")
 		check(rounds==[[72015.625,19,8,290,4,false],[123156.25,17,4,460,0,true]],
 			"same clear and defeat at speeds %s" % [speeds])
 		# Continue from the archer's eighth clear so breaches and gold carry over.
@@ -753,8 +1039,8 @@ func _speed() -> void:
 		g.field.slots = ["wood","cross"]
 		g.field.attack_level = 2
 		g.traits.ranks = {echo=8}
-		for expected in [[43625.0,53,2,840,10], [51921.875,50,4,390,6],
-				[60359.375,79,2,627,4], [50390.625,62,3,813,0]]:
+		for expected in [[43625.0,52,3,835,9], [51921.875,51,3,390,6],
+				[58859.375,76,5,618,1], [45171.875,55,1,783,0]]:
 			if g.gold>=R.ATTACK_COST:
 				g.upgrade(true)
 			g.queue_hero(1)
@@ -769,7 +1055,7 @@ func _speed() -> void:
 			check(finished and [g.now-start,g.field.kills,g.field.passed,g.gold,g.field.castle_hp]==expected,
 				"wave %d growth and rewards at speeds %s" % [g.wave,speeds])
 			if g.choosing:
-				g.choose_trait("echo")
+				Sim.pick(g,"echo")
 
 func _campaigns() -> void:
 	# The same weapon and hero can yield different outcomes by changing lanes.
@@ -791,6 +1077,7 @@ func _campaigns() -> void:
 	for hero in R.HEROES:
 		var g := Siege.new()
 		g.speed = 4
+		g.best_round = 12
 		g.select_hero(hero)
 		for wave in 3:
 			g.start_round()
@@ -806,4 +1093,4 @@ func _campaigns() -> void:
 				"%s wave %d outcome" % [hero,wave+1])
 			if g.over:
 				break
-			g.choose_trait(g.traits.TREE[hero][0])
+			Sim.pick(g,g.traits.TREE[hero][0])

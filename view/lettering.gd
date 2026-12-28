@@ -1,5 +1,11 @@
 extends RefCounted
 
+static func ui(bold := true) -> SystemFont:
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray(["Avenir Next","Apple SD Gothic Neo","Malgun Gothic","Noto Sans CJK KR","Noto Sans KR","DejaVu Sans"])
+	f.font_weight = 700 if bold else 500
+	return f
+
 static func mono(bold := true) -> SystemFont:
 	var f := SystemFont.new()
 	f.font_names = PackedStringArray(["Courier", "Courier New", "Menlo", "Consolas", "DejaVu Sans Mono", "Liberation Mono"])

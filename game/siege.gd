@@ -9,6 +9,10 @@ signal new_record(round_number: int)
 var field := Battle.new()
 var traits := field.traits
 var offers: Array[String] = []
+var reserve: Array[String] = []
+var unlocked_hero := ""
+var language := "en"
+var draft_rng := RandomNumberGenerator.new()
 var choosing: bool:
 	get: return not offers.is_empty()
 var now := 0.0
@@ -40,6 +44,17 @@ func _init():
 	field.killed.connect(_on_kill)
 	field.hero_hp_changed.connect(_on_hero_hp_changed)
 
+func say(en: String, ko: String) -> String:
+	return ko if language=="ko" else en
+
+func title_for(kind: String) -> String:
+	if language=="ko":
+		return R.KO_NAMES[kind]
+	return R.WALL[kind].title if kind in R.WALL else kind.to_upper()
+
+func is_unlocked(kind: String) -> bool:
+	return kind in R.UNLOCK_AT and best_round >= R.UNLOCK_AT[kind]
+
 func notify(text: String, color := "8fe6b0") -> void:
 	message = text
 	ink = color
@@ -47,7 +62,7 @@ func notify(text: String, color := "8fe6b0") -> void:
 func _on_kill() -> void:
 	var reward := R.bounty(wave)
 	gold += reward
-	notify("MONSTER DEFEATED\n+%d GOLD" % reward, "f4d36f")
+	notify(say("MONSTER DEFEATED\n+%d GOLD","적 처치\n+%d 골드") % reward, "f4d36f")
 
 func _on_hero_hp_changed(health: int) -> void:
 	hp = health
@@ -55,7 +70,7 @@ func _on_hero_hp_changed(health: int) -> void:
 	if hp <= 0:
 		hero_status = "defeated"
 		hero_lane = -1
-		notify(hero_kind.to_upper() + " DEFEATED\nUNAVAILABLE THIS ROUND", "ff8d98")
+		notify(title_for(hero_kind) + say(" DEFEATED\nUNAVAILABLE THIS ROUND"," 전사\n이번 라운드 출전 불가"), "ff8d98")
 
 func start_round() -> void:
 	if active or over or choosing:
@@ -63,6 +78,7 @@ func start_round() -> void:
 	_pending_ms = 0.0
 	active = true
 	wave += 1
+	field.begin_round()
 	field.kills = 0
 	field.passed = 0
 	field.spawned = 0
@@ -81,12 +97,12 @@ func start_round() -> void:
 
 func round_text() -> String:
 	if over:
-		return "ROUND %d  •  %d KILLED  •  %d BREACHED" % [wave,field.kills,field.passed]
+		return say("ROUND %d  •  %d KILLED  •  %d BREACHED","%d라운드   •   처치 %d   •   통과 %d") % [wave,field.kills,field.passed]
 	if wave == 0:
-		return "CHOOSE A HERO  •  CLICK A LANE TO RESERVE" if hero_lane < 0 else "HERO RESERVED  •  START WHEN READY"
+		return say("CHOOSE A HERO  •  CLICK A LANE TO RESERVE","영웅을 고르고 출전할 줄을 눌러 예약하세요") if hero_lane < 0 else say("HERO RESERVED  •  START WHEN READY","출전 예약 완료   •   준비되면 전투를 시작하세요")
 	if not active:
-		return "ROUND %d CLEAR  •  %d KILLED  •  %d BREACHED" % [wave,field.kills,field.passed]
-	return "ROUND %d  •  %d LEFT  •  %d KILLED  •  %d BREACHED" % [
+		return say("ROUND %d CLEAR  •  %d KILLED  •  %d BREACHED","%d라운드 클리어   •   처치 %d   •   통과 %d") % [wave,field.kills,field.passed]
+	return say("ROUND %d  •  %d LEFT  •  %d KILLED  •  %d BREACHED","%d라운드   •   남은 적 %d   •   처치 %d   •   통과 %d") % [
 		wave, scheduled - field.kills - field.passed, field.kills, field.passed]
 
 func progress(lane: int) -> float:
@@ -101,17 +117,18 @@ func place(index: int) -> void:
 	if over or choosing:
 		return
 	if selected == "":
-		notify("SELECT A WEAPON\nFROM THE WALL TAB", "ffcf87")
+		notify(say("SELECT A WEAPON\nFROM THE WALL TAB","성벽 탭에서\n무기를 선택하세요"), "ffcf87")
 	elif field.slots[index] != "":
-		notify("THIS SLOT IS OCCUPIED", "ffb078")
+		notify(say("THIS SLOT IS OCCUPIED","이미 설치된 자리예요"), "ffb078")
 	elif gold < R.WALL[selected].cost:
-		notify("NOT ENOUGH GOLD", "ff8d98")
+		notify(say("NOT ENOUGH GOLD","골드가 부족해요"), "ff8d98")
 	else:
 		var data: Dictionary = R.WALL[selected]
+		var weapon := title_for(selected)
 		gold -= data.cost
 		field.slots[index] = selected
 		selected = ""
-		notify("%s PLACED\n-%d GOLD" % [data.title, data.cost])
+		notify(say("%s PLACED\n-%d GOLD","%s 설치\n-%d 골드") % [weapon, data.cost])
 
 func upgrade(attack: bool) -> void:
 	var price := R.ATTACK_COST if attack else R.SPAWN_COST
@@ -124,7 +141,7 @@ func upgrade(attack: bool) -> void:
 			for unit in row:
 				if unit.kind == "soldier":
 					unit.damage = 1 + field.attack_level
-		notify("SOLDIER ATTACK LV %d\nDAMAGE %d" % [field.attack_level, field.attack_level + 1])
+		notify(say("SOLDIER ATTACK LV %d\nDAMAGE %d","병사 공격력 %d단계\n피해 %d") % [field.attack_level, field.attack_level + 1])
 	else:
 		speed_level += 1
 		var new_cycle := 9000 * pow(0.95, speed_level)
@@ -132,13 +149,13 @@ func upgrade(attack: bool) -> void:
 			for i in 3:
 				soldier_due[i] = now + (1 - progress(i)) * new_cycle
 		cycle = new_cycle
-		notify("SPAWN SPEED LV %d\nTIME ×%.3f" % [speed_level, cycle / 9000])
+		notify(say("SPAWN SPEED LV %d\nTIME ×%.3f","병사 생산 %d단계\n생산 시간 ×%.3f") % [speed_level, cycle / 9000])
 
 func can_select() -> bool:
 	return not over and not choosing and hero_status in ["inactive", "ready", "queued"]
 
 func select_hero(kind: String) -> void:
-	if not can_select():
+	if not can_select() or not is_unlocked(kind):
 		return
 	if hero_kind != kind:
 		hero_kind = kind
@@ -146,7 +163,7 @@ func select_hero(kind: String) -> void:
 		if hero_status == "queued":
 			hero_status = "ready" if active else "inactive"
 			hero_lane = -1
-	notify(kind.to_upper() + " SELECTED\nCHOOSE A FIELD LANE")
+	notify(title_for(kind) + say(" SELECTED\nCHOOSE A FIELD LANE"," 선택\n출전할 줄을 선택하세요"))
 
 func queue_hero(lane: int) -> void:
 	if not can_select() or hp <= 0:
@@ -158,7 +175,7 @@ func queue_hero(lane: int) -> void:
 	else:
 		hero_lane = lane
 		hero_status = "queued"
-		notify("%s QUEUED\nNEXT UP ON LANE %d" % [hero_kind.to_upper(), lane+1], "f4d36f")
+		notify(say("%s QUEUED\nNEXT UP ON LANE %d","%s 출전 예약\n%d번 줄") % [title_for(hero_kind), lane+1], "f4d36f")
 
 func recall() -> void:
 	if over or hero_status != "deployed" or not field.hero:
@@ -169,7 +186,7 @@ func recall() -> void:
 	hero_lane = -1
 	var delay := traits.recall_ms(hero_kind)
 	ready_at = now + delay
-	notify("%s RETURNED • HP %d\nREADY IN %ds" % [hero_kind.to_upper(),hp,delay/1000], "f4d36f")
+	notify(say("%s RETURNED • HP %d\nREADY IN %ds","%s 회수 • 체력 %d\n%d초 뒤 출전 가능") % [title_for(hero_kind),hp,delay/1000], "f4d36f")
 
 func _enemy_interval_ms(lane: int) -> int:
 	return R.ENEMY_INTERVALS[wave][lane] if wave in R.ENEMY_INTERVALS else 900
@@ -188,7 +205,7 @@ func _spawn() -> void:
 		if hero_status == "queued" and hero_lane == i:
 			field.reinforce(hero_kind, i).hp = hp
 			hero_status = "deployed"
-			notify("%s DEPLOYED\nLANE %d" % [hero_kind.to_upper(), i+1])
+			notify(say("%s DEPLOYED\nLANE %d","%s 출전\n%d번 줄") % [title_for(hero_kind), i+1])
 		else:
 			field.reinforce("soldier", i)
 
@@ -213,7 +230,7 @@ func _tick() -> void:
 	if hero_status == "cooldown":
 		if now >= ready_at:
 			hero_status = "ready"
-			notify(hero_kind.to_upper() + " READY\nCHOOSE A LANE")
+			notify(title_for(hero_kind) + say(" READY\nCHOOSE A LANE"," 대기 중\n출전할 줄을 선택하세요"))
 		elif ceil((ready_at-now)/1000) != ceil((ready_at-previous)/1000):
 			message = ""
 	if field.kills + field.passed == scheduled:
@@ -224,15 +241,42 @@ func _tick() -> void:
 		hero_lane = -1
 		hp = traits.max_hp(hero_kind)
 		message = ""
-		offers.assign(traits.TREE[hero_kind])
+		deal_traits()
 		if wave > best_round:
 			best_round = wave
+			unlocked_hero = R.UNLOCK_AT.find_key(wave) if wave in R.UNLOCK_AT.values() else ""
 			new_record.emit(wave)
+
+# Put one available skill on the first hand. The second hand covers every
+# missing choice, so a specific build is reachable even with six candidates.
+func deal_traits() -> void:
+	offers.assign(traits.TREE[hero_kind])
+	reserve.clear()
+	var skills := traits.available_skills(hero_kind)
+	if skills.is_empty():
+		return
+	# Keep signature, attack and survival in the same columns on both hands.
+	var first := draft_rng.randi_range(0,skills.size()-1)
+	reserve.assign(offers)
+	for i in skills.size():
+		var column := offers.find(traits.root_for(skills[i]))
+		if i==first:
+			offers[column] = skills[i]
+		else:
+			reserve[column] = skills[i]
+
+func redraw() -> void:
+	if not reserve.is_empty():
+		offers.assign(reserve)
+		reserve.clear()
 
 func choose_trait(id: String) -> void:
 	if id not in offers:
 		return
 	offers.clear()
+	reserve.clear()
+	unlocked_hero = ""
 	traits.ranks[id] = traits.rank(id) + 1
 	hp = traits.max_hp(hero_kind)
-	notify("%s  •  RANK %d\n%s" % [hero_kind.to_upper(),traits.rank(id),traits.NAMES[id]], "f4d36f")
+	notify(say("%s  •  RANK %d\n%s","%s  •  %d단계\n%s") % [
+		title_for(hero_kind),traits.rank(id),traits.title(id,traits.rank(id),language)],"f4d36f")

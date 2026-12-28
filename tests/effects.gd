@@ -101,6 +101,7 @@ func _initialize() -> void:
 			var g := Experiment.new(scenario)
 			g.wave = 11
 			g.plan = R.standard_wave_plan(12)
+			g.best_round = 12
 			g.select_hero(hero)
 			var f := g.meter
 			f.slots = ["wood","cross"]

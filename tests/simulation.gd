@@ -71,9 +71,16 @@ static func write_report(name: String, data: Variant) -> bool:
 	file.flush()
 	return file.get_error()==OK
 
+# Reproduce a fixed build using the same free redraw as the player.
+static func pick(g: Siege, id: String) -> void:
+	if id not in g.offers:
+		g.redraw()
+	g.choose_trait(id)
+
 func game_for(hero: String) -> Siege:
 	var g := Siege.new()
 	g.field.fast_simulation = fast
+	g.best_round = 12
 	g.select_hero(hero)
 	return g
 
@@ -91,10 +98,10 @@ func _restore(g: Siege, row: Dictionary, fired: Array, offset: int) -> void:
 	g.now += row.elapsed_ms
 	f.now = g.now
 	g.wave = int(row.wave)
-	g.best_round = g.wave
+	g.best_round = maxi(g.best_round,g.wave)
 	g.gold = int(row.gold)
 	g.plan = R.wave_plan(g.wave+1)
-	g.offers.assign(g.traits.TREE[g.hero_kind])
+	g.deal_traits()
 	f.castle_hp = int(row.castle_hp)
 	f.last_fired = fired.duplicate()
 	f.raise_offset = offset

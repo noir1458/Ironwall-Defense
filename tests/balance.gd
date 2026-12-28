@@ -4,13 +4,13 @@ const Sim = preload("res://tests/simulation.gd")
 const R = preload("res://game/rules.gd")
 # One HP history per hero in R.HEROES order. Check when damage occurs, too.
 const HP_9_TO_12 := {
-	"shop": [[10,6,4,0], [12,12,11,9], [10,10,8,8], [10,5,5,1], [11,11,5,0], [12,8,3,0]],
-	"shop_attack": [[10,8,4,4], [12,11,11,8], [8,8,5,5], [10,5,5,1], [12,12,12,0], [12,8,7,7]],
-	"gun": [[9,4,0], [12,8,8,6], [9,9,9,9], [10,4,4,0], [11,11,11,0], [12,8,8,4]],
-	"gun_attack": [[9,1,0], [12,8,8,6], [9,9,9,9], [10,4,4,0], [12,12,12,8], [12,9,8,8]],
+	"shop": [[9,6,1,0], [12,11,11,9], [8,8,6,6], [10,10,10,2], [11,11,5,0], [12,6,1,0]],
+	"shop_attack": [[9,7,3,3], [11,10,10,7], [8,8,5,5], [10,10,10,8], [12,12,12,0], [12,9,8,8]],
+	"gun": [[6,1,0], [12,9,9,7], [7,7,7,7], [9,9,9,7], [11,11,11,0], [12,11,11,7]],
+	"gun_attack": [[6,1,0], [12,9,9,7], [7,7,7,7], [9,9,9,8], [12,12,11,7], [10,8,7,7]],
 }
 # Separate counterfactuals, excluded from the 24 fixed-lane runs.
-const TOP_FINISH_HP := {"archer":4, "mage":5, "ninja":3}
+const TOP_FINISH_HP := {"archer":1, "mage":5, "ninja":1}
 
 class Batch extends Sim:
 	var hero: String
@@ -52,7 +52,10 @@ class Batch extends Sim:
 
 	func _campaign(mode: String) -> void:
 		var g := game_for(hero)
-		var build := "shop" if mode=="shop_top" else mode
+		var progression := mode.begins_with("core_") or mode.begins_with("evolve_")
+		# In mixed runs, keep the first three and last two upgrades in signature.
+		var mixed := "_mixed_" in mode
+		var build := "shop" if mode=="shop_top" or progression else mode
 		var weapon := "gun" if mode.begins_with("gun") else "cross"
 		var balance := g.gold
 		var path := ""
@@ -69,30 +72,53 @@ class Batch extends Sim:
 			var lane := 0 if mode=="shop_top" and wave+1==LAST_WAVE else 1
 			path += decision(g,lane)
 			results.append(fight(g,lane,mode,balance-g.gold,path))
+			if progression:
+				results.back().ranks = g.traits.ranks.duplicate()
 			balance = g.gold
 			if not g.choosing:
 				break
 			var pick := wave % 2 if mode.ends_with("_attack") else 0
-			g.choose_trait(g.offers[pick])
+			if progression:
+				pick = int(mode.right(1)) if not mixed or wave+1 in [4,5,6,7,8,9] else 0
+			var id: String = g.traits.TREE[hero][pick]
+			if mode.begins_with("evolve_") and wave+1 in ([6,9] if mixed else [3,6]):
+				id = g.traits.SKILL[id]
+			Sim.pick(g,id)
+			if g.choosing or g.traits.points(hero)!=wave+1:
+				problems.append("Unreachable choice "+hero+" "+id)
+				break
 
 var errors := 0
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
+	var mixed := "--mixed" in args
 	var compare := "--benchmark" in args
 	var quick := "--fast" in args
 	var workers := mini(8,OS.get_processor_count())
 	for arg in args:
 		if arg.begins_with("--jobs=") and arg.trim_prefix("--jobs=").is_valid_int():
 			workers = int(arg.trim_prefix("--jobs="))
-		elif arg not in ["--fast","--benchmark","--no-cache"]:
+		elif arg not in ["--fast","--benchmark","--no-cache","--evolution","--mixed"]:
 			_fail("Unknown option "+arg)
 	if workers<1 or workers>64:
 		_fail("Expected --jobs=1..64")
+	if mixed and "--evolution" not in args:
+		_fail("Use --evolution --mixed")
 	if quick and compare:
 		_fail("Choose one of --fast and --benchmark")
 	if errors:
 		quit(1)
+		return
+	if "--evolution" in args:
+		var rows := _evolution(workers,true,"--no-cache" not in args,mixed)
+		if compare:
+			var reference := _evolution(workers,false,false,mixed)
+			if not errors and rows==reference:
+				print("EVOLUTION verified rounds=",rows.size())
+			else:
+				_fail("Evolution replay mismatch")
+		quit(int(errors>0))
 		return
 	var baseline := {}
 	if not quick:
@@ -109,6 +135,29 @@ func _initialize() -> void:
 			elif not errors:
 				print("BENCHMARK identical=",baseline.rows.size()," speedup=%.2fx" % (baseline.seconds/accelerated.seconds))
 	quit(int(errors>0))
+
+# Same shop, lane and number of rewards. Exchange two core picks for skills.
+func _evolution(workers: int, fast: bool, cache: bool, mixed: bool) -> Array:
+	var batches := []
+	for hero in R.HEROES:
+		for branch in ([1,2] if mixed else [0,1,2]):
+			var suffix := ("mixed_" if mixed else "")+str(branch)
+			batches.append(Batch.new(hero,["core_"+suffix,"evolve_"+suffix],fast,cache))
+	var elapsed := Sim.execute(batches,workers)
+	var rows := []
+	for batch in batches:
+		for issue in batch.problems:
+			_fail(issue)
+		for mode in batch.modes:
+			var run: Array = batch.results.filter(func(r): return r.mode==mode)
+			if run.is_empty() or (run.size()<Sim.LAST_WAVE and run.back().clear):
+				_fail("Missing campaign "+batch.hero+" "+mode)
+			print(batch.hero," ",mode," HP ",run.map(func(r): return r.castle_hp))
+			rows.append_array(run)
+	if fast and not errors and not Sim.write_report("evolution-mixed" if mixed else "evolution",rows):
+		_fail("Cannot save evolution results")
+	print("EVOLUTION fast=",fast," rounds=",rows.size()," errors=",errors," seconds=%.3f" % elapsed)
+	return rows
 
 func _measure(fast: bool, workers: int, cache: bool) -> Dictionary:
 	var batches := []

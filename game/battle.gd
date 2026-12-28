@@ -25,6 +25,24 @@ var effects: Array = []
 var slots := ["", ""]
 var last_fired := [-10000.0, -10000.0]
 
+var _deployed := false
+var _blocked := 0
+var _revived := false
+
+func begin_round() -> void:
+	_deployed = false
+	_blocked = 0
+	_revived = false
+
+func _freeze(unit: Fighter, duration: int) -> void:
+	if duration>0:
+		unit.frozen_until = maxf(unit.frozen_until,now+duration)
+
+func _heal(unit: Fighter, amount: int) -> void:
+	if amount>0 and unit and unit.alive and unit.hp<unit.stats.hp:
+		unit.hp = mini(unit.stats.hp,unit.hp+amount)
+		hero_hp_changed.emit(unit.hp)
+
 func add(kind: String, lane: int, x: float, wave := 1) -> Fighter:
 	var unit := Fighter.new(kind, lane, x, now, wave)
 	if unit.enemy:
@@ -52,8 +70,23 @@ func reinforce(kind: String, lane: int) -> Fighter:
 	var unit := add(kind,lane,x)
 	if kind == "necromancer" and traits.rank("escort"):
 		var guard := reinforce("undead",lane)
+		if traits.rank("guard"):
+			guard.stats = guard.stats.duplicate()
+			guard.stats.hp += traits.power("guard")
+			guard.hp = guard.stats.hp
 		guard.x = minf(guard.x,x - R.GAP)
 		effect("soul", unit.pos(), 360, {end=guard.pos()})
+	if unit.hero and not _deployed:
+		_deployed = true
+		if kind=="necromancer":
+			for i in traits.power("legion"):
+				var ally := reinforce("undead",(lane+i+1)%3)
+				effect("soul",unit.pos(),360,{end=ally.pos()})
+		elif kind=="ninja" and traits.rank("smoke"):
+			for enemy in enemies():
+				if enemy.lane==lane or traits.power("smoke")==2:
+					_freeze(enemy,1500)
+			effect("frost",unit.pos(),420)
 	return unit
 
 func summon(kind: String, lane: int, wave := 1) -> bool:
@@ -81,7 +114,15 @@ func remove(unit: Fighter) -> void:
 func damage(unit: Fighter, amount: int, attacker: Fighter = null) -> bool:
 	if not unit or not unit.alive:
 		return false
+	if unit.kind=="lancer" and _blocked<traits.power("parry"):
+		_blocked += 1
+		effect("flank",unit.pos(),200,{end=unit.pos()+Vector2(0,-25)})
+		return false
 	unit.hp = maxi(0, unit.hp - amount)
+	if unit.kind=="swordmaster" and unit.hp==0 and not _revived and traits.rank("revive"):
+		_revived = true
+		unit.hp = ceili(unit.stats.hp*traits.power("revive")/100.0)
+		effect("soul",unit.pos(),360,{end=unit.pos()+Vector2(0,-30)})
 	unit.hit_at = now
 	if unit.hero:
 		hero_hp_changed.emit(unit.hp)
@@ -89,7 +130,11 @@ func damage(unit: Fighter, amount: int, attacker: Fighter = null) -> bool:
 			if unit.kind=="lancer" and traits.rank("riposte"):
 				damage(attacker,1)
 			elif unit.kind=="mage" and traits.rank("frost"):
-				attacker.frozen_until = maxf(attacker.frozen_until,now+1000)
+				_freeze(attacker,1000)
+				if traits.rank("ice"):
+					for other in lanes[attacker.lane]:
+						if other.enemy:
+							_freeze(other,traits.power("ice"))
 	if unit.hp > 0:
 		return false
 	effect("death", unit.pos(), Motion.duration("die"), {"unit":unit})
@@ -200,11 +245,19 @@ func _special() -> void:
 			if targets.is_empty():
 				return
 			var winter := traits.rank("winter")
+			var blizzard := traits.power("blizzard")
+			var fronts := {}
 			for other in targets:
 				var duration := traits.freeze_ms(winter,other.lane==hero.lane,other)
 				other.frozen_until = maxf(other.frozen_until,now+duration)
 				if winter > 1 and other.lane == hero.lane:
 					damage(other,winter-1)
+				elif blizzard and other.lane!=hero.lane:
+					if not fronts.has(other.lane) or other.x<fronts[other.lane].x:
+						fronts[other.lane] = other
+			for front in fronts.values():
+				if front.hp<=Traits.LONG_FREEZE_HP:
+					damage(front,blizzard)
 			effect("frost", hero.pos(), 420)
 		"archer":
 			if not hero.action.is_empty() or enemies().is_empty():
@@ -258,7 +311,16 @@ func _impact(unit: Fighter) -> void:
 		"shoot":
 			if victim and victim.alive:
 				var offset_y := -6 if unit.kind == "mage" else -2
-				_launch(unit.kind, unit.pos() + Vector2(12, offset_y), victim, unit.damage)
+				var origin := unit.pos()+Vector2(12,offset_y)
+				_launch(unit.kind, origin, victim, unit.damage)
+				if unit.kind=="archer" and traits.rank("fork"):
+					var rear := []
+					for other in lanes[unit.lane]:
+						if other.enemy and other.x>victim.x and other.x-unit.x<=unit.stats.reach:
+							rear.append(other)
+					rear.sort_custom(func(a,b): return a.x<b.x)
+					for other in rear.slice(0,traits.power("fork")):
+						_launch("archer",origin,other,unit.damage)
 		"throw":
 			var last_lane := -1
 			var split := traits.rank("split")
@@ -276,15 +338,19 @@ func _impact(unit: Fighter) -> void:
 			var pierce := traits.rank("pierce")
 			for other in _flank_targets(unit):
 				effect("flank",unit.pos()+Vector2(6,-7),200,{end=other.pos()})
+				if other.kind in ["brute","boss"]:
+					_freeze(other,traits.power("impale"))
 				damage(other,traits.flank_damage(pierce))
 			_melee(unit,traits.thrust_targets(pierce),2*traits.rank("breaker"),unit.damage+maxi(0,pierce-1))
 		"combo":
 			var cleave := traits.rank("cleave")
-			if _melee(unit,2 if cleave else 1,0,3*cleave) and traits.rank("blood"):
+			if _melee(unit,maxi(2,traits.power("whirl")) if cleave else 1,0,3*cleave) and traits.rank("blood"):
 				unit.hp = mini(unit.stats.hp,unit.hp+3)
 				hero_hp_changed.emit(unit.hp)
 		"claw":
 			var front := _in_reach(unit)
+			if front:
+				_heal(unit,traits.power("drain"))
 			if damage(front,unit.damage):
 				var twins := traits.rank("twins")
 				if twins:
@@ -298,6 +364,7 @@ func _impact(unit: Fighter) -> void:
 			var arc := traits.rank("arc")
 			for other in _crescent(unit):
 				effect("slash", other.pos(), 650)
+				_freeze(other,traits.power("shock"))
 				damage(other,traits.arc_damage(arc,other.lane==unit.lane))
 		"rain":
 			var start := unit.pos() + Vector2(14, -10)
@@ -314,6 +381,8 @@ func _melee(unit: Fighter, count: int, bonus: int, rear_damage: int) -> bool:
 			if other.enemy and other != front and gap >= 0 and gap <= (count-1+0.35)*R.GAP:
 				targets.append(other)
 		targets.sort_custom(func(a,b): return a.x < b.x)
+	if unit.kind=="lancer" and front.kind in ["brute","boss"]:
+		bonus += traits.power("skewer")
 	var killed_any := damage(front,unit.damage+bonus)
 	for other in targets.slice(0,count-1):
 		if damage(other,rear_damage):
@@ -350,7 +419,10 @@ func _launch(kind: String, start: Vector2, target: Fighter, amount: int) -> void
 		dest.y -= 4
 	var cfg: Dictionary = R.MISSILES[kind]
 	var ms := clampf(start.distance_to(dest) * 1000 / cfg.speed, cfg.minimum, cfg.maximum)
-	shots.append({kind=kind, start=start, end=dest, born=now, duration=ms, target=target, damage=amount})
+	var shot := {kind=kind, start=start, end=dest, born=now, duration=ms, target=target, damage=amount}
+	if kind=="ninja" and hero:
+		shot.throw_lane = hero.lane
+	shots.append(shot)
 
 func _rain(delay := 0.0, amount := 1, lane := -1) -> void:
 	# Share a counter so the entire volley inflicts only one hit per living target.
@@ -389,6 +461,8 @@ func _advance_missiles() -> void:
 				p.volley.remaining -= 1
 				if p.volley.remaining == 0:
 					for enemy in enemies():
+						if enemy.hp<=Traits.LONG_FREEZE_HP:
+							_freeze(enemy,traits.power("hail"))
 						damage(enemy,p.volley.damage + (p.volley.bonus if enemy.lane==p.volley.lane else 0))
 			_:
 				if p.kind == "cannon":
@@ -396,11 +470,18 @@ func _advance_missiles() -> void:
 				if p.kind=="archer" and p.target.alive and traits.rank("pin"):
 					p.target.frozen_until = maxf(p.target.frozen_until,now+800)
 				if p.kind=="mage" and traits.rank("shatter"):
+					var radius := maxi(100,traits.power("nova"))
 					effect("frost",p.end,260)
 					for other in enemies():
-						if other != p.target and other.pos().distance_squared_to(p.end)<=100*100:
+						if other != p.target and other.pos().distance_squared_to(p.end)<=radius*radius:
 							damage(other,traits.shatter_damage(traits.rank("shatter"),other.lane==p.target.lane))
-				damage(p.target, p.damage)
+				if p.kind=="ninja" and p.target.alive:
+					if p.get("throw_lane",-1)==p.target.lane:
+						_freeze(p.target,traits.power("mist"))
+					if p.target.kind!="boss" and p.target.hp-p.damage<=traits.power("venom"):
+						p.damage = maxi(p.damage,p.target.hp)
+				if damage(p.target,p.damage) and p.kind=="archer" and hero and hero.kind=="archer":
+					_heal(hero,traits.power("siphon"))
 
 func _wall_stats(kind: String) -> Dictionary:
 	return R.WALL[kind]

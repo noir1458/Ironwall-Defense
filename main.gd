@@ -4,31 +4,49 @@ const Siege = preload("res://game/siege.gd")
 var game := Siege.new()
 var record_path := "user://record.cfg"
 
+var record := ConfigFile.new()
+
 func _ready() -> void:
 	_fit_window()
-	var record := ConfigFile.new()
+	game.language = "ko"
 	if record.load(record_path) == OK:
 		var best = record.get_value("siege", "best_round", 0)
 		if best is int and best > 0:
 			game.best_round = best
+		if record.get_value("siege","language","ko") == "en":
+			game.language = "en"
+	$HUD.language_requested.connect(_change_language)
 	$HUD.restart_requested.connect(_restart)
 	_bind_game()
 
 func _bind_game() -> void:
 	game.new_record.connect(_save_record)
+	$Arena.language = game.language
+	$Arena.queue_redraw()
 	$Field.game = game
 	$HUD.game = game
 
 func _save_record(best: int) -> void:
-	var record := ConfigFile.new()
 	record.set_value("siege", "best_round", best)
+	record.set_value("siege","language",game.language)
 	if record.save(record_path) != OK:
-		push_warning("Could not save the best round to " + record_path)
+		push_warning("Could not save progress to " + record_path)
+
+func _change_language(language: String) -> void:
+	if game.language == language:
+		return
+	game.language = language
+	game.message = ""
+	$Arena.language = language
+	$Arena.queue_redraw()
+	_save_record(game.best_round)
 
 func _restart() -> void:
 	var best := game.best_round
+	var language := game.language
 	game = Siege.new()
 	game.best_round = best
+	game.language = language
 	_bind_game()
 
 func _process(delta: float) -> void:

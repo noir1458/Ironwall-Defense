@@ -1,9 +1,11 @@
 extends Node2D
 
 const Letters = preload("res://view/lettering.gd")
-var label_font := Letters.mono(false)
+var label_font := Letters.ui(false)
 const R = preload("res://game/rules.gd")
 const Art = preload("res://view/figures.gd")
+
+var language := "en"
 
 func _draw() -> void:
 	draw_rect(Rect2(0,0,1280,720), Color("17351f"))
@@ -18,7 +20,7 @@ func _draw() -> void:
 		for dy in [-32,32]:
 			draw_line(Vector2(155,y+dy),Vector2(1168,y+dy),Color("c3d6ad38"))
 		draw_line(Vector2(155,y),Vector2(1168,y),Color("94b484b3"))
-		Letters.text(self,label_font,Vector2(640,y-24),"LANE %d" % (i+1),10,Color("c6dbba"))
+		Letters.text(self,label_font,Vector2(640,y-24),("%d번 줄" if language=="ko" else "LANE %d") % (i+1),10,Color("c6dbba"))
 	_castle()
 	_cave()
 

@@ -106,8 +106,8 @@ class Bot extends Sim:
 				break
 			cleared += 1
 			if cleared<LAST_WAVE:
-				row.pick = g.offers[picks[i % picks.size()]]
-				g.choose_trait(row.pick)
+				row.pick = g.traits.TREE[hero][picks[i % picks.size()]]
+				Sim.pick(g,row.pick)
 		return {id=id,hero=hero,weapon=weapon,upgrade=upgrade,branch=branch,lane=policy,
 			cleared=cleared,hp=g.field.castle_hp,gold=g.gold,rounds=rounds}
 

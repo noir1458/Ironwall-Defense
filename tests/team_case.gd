@@ -52,5 +52,6 @@ func decision(g: Siege, lane: int) -> String:
 func game_for(kind: String) -> Siege:
 	var g := TeamGame.new(spec.period,timing)
 	g.field.fast_simulation = true
+	g.best_round = 12
 	g.select_hero(kind)
 	return g
