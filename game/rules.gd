@@ -9,7 +9,7 @@ const GAP := 44.0
 const CONTACT := 42.0
 const SLOT_Y := [310, 418]
 const HEROES := ["archer", "lancer", "swordmaster", "necromancer", "mage", "ninja"]
-const SKILLS := ["RAIN 10s", "PIERCE + FLANK", "IAIDO 10s", "RAISE", "FREEZE 5s", "3 SHURIKEN"]
+const SKILLS := ["RAIN %s", "PIERCE + FLANK", "IAIDO %s", "RAISE", "FREEZE %s", "3 SHURIKEN"]
 const FLANK_RANGE := 200.0
 const WEAPONS := ["wood", "cross", "gun", "cannon"]
 const SPAWN_COST := 500
@@ -22,10 +22,10 @@ const HP_PER_TIER := {"monster":2, "runner":1, "brute":4, "boss":9}
 const RUNNER_HP_BONUS := {10:3, 11:3, 12:2}
 # Minimum delays in ms, from the top lane to the bottom lane.
 const ENEMY_INTERVALS := {
-	9: [900, 1800, 800],
+	9: [900, 1800, 650],
 	10: [900, 900, 1025],
 	11: [1300, 1300, 900],
-	12: [900, 900, 1800],
+	12: [950, 900, 1900],
 }
 const CASTLE_HP := 12
 const BREACH_DAMAGE := {"monster":1, "runner":1, "brute":2, "boss":5}
@@ -39,18 +39,18 @@ const UNITS := {
 	"brute": {hp=12, damage=2, speed=34, reach=48, cooldown=1250, attack="jump"},
 	"undead": {hp=5, damage=1, speed=50, reach=46, cooldown=900, attack="jump"},
 	"boss": {hp=15, damage=1, speed=54, reach=46, cooldown=820, attack="slam"},
-	"archer": {hp=20, damage=3, speed=48, reach=HALF/2, cooldown=2000, attack="shoot", special=10000},
+	"archer": {hp=20, damage=3, speed=48, reach=HALF/2, cooldown=2000, attack="shoot", special=11000},
 	"lancer": {hp=30, damage=3, speed=72, reach=68, cooldown=1600, attack="thrust"},
-	"swordmaster": {hp=30, damage=9, speed=64, reach=60, cooldown=2400, attack="combo", special=10000},
-	"necromancer": {hp=25, damage=2, speed=50, reach=76, cooldown=1800, attack="claw"},
-	"mage": {hp=20, damage=2, speed=46, reach=HALF/2, cooldown=2000, attack="shoot", special=5000},
+	"swordmaster": {hp=30, damage=9, speed=64, reach=60, cooldown=2400, attack="combo", special=9250},
+	"necromancer": {hp=25, damage=2, speed=50, reach=76, cooldown=2000, attack="claw"},
+	"mage": {hp=20, damage=2, speed=46, reach=HALF/2, cooldown=2000, attack="shoot", special=5150},
 	"ninja": {hp=20, damage=2, speed=68, reach=350.0, cooldown=2400, attack="throw"}
 }
 const WALL := {
 	"wood": {title="WOOD ARROW", cost=100, damage=1, reach=HALF, cooldown=1000, color="e4c07a"},
 	"cross": {title="CROSSBOW", cost=200, damage=1, reach=HALF, cooldown=480, color="d5e4ea"},
 	"gun": {title="MATCHLOCK", cost=300, damage=3, reach=HALF, cooldown=1250, color="ffb45f"},
-	"cannon": {title="CANNON", cost=500, damage=1, reach=HALF*1.5, cooldown=2000, color="f29b49"}
+	"cannon": {title="CANNON", cost=500, damage=2, reach=HALF*1.5, cooldown=1300, color="f29b49"}
 }
 const MISSILES := {
 	"wood": {speed=760, minimum=100, maximum=600},
@@ -61,6 +61,9 @@ const MISSILES := {
 	"mage": {speed=760, minimum=100, maximum=560},
 	"ninja": {speed=900, minimum=90, maximum=600}
 }
+
+static func seconds_label(ms: int) -> String:
+	return String.num(ms/1000.0,3).trim_suffix(".0")+"s"
 
 static func wave_sets(wave: int) -> int:
 	return 1 + floori((wave - 1) / 5.0)

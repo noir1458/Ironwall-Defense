@@ -24,6 +24,8 @@ func _initialize() -> void:
 	_traits()
 	_trait_combat()
 	_advanced_traits()
+	_team_search()
+	_fast_combat()
 	_weapons()
 	_speed()
 	_campaigns()
@@ -83,8 +85,8 @@ func _waves() -> void:
 	check(twelfth[0].count("brute")==8 and twelfth[0][11]=="monster"
 		and twelfth[1][0]=="boss" and twelfth[2].count("runner")==33,"wave 12 lighter middle group")
 	var intervals := {
-		9:[900.0,1800.0,800.0], 10:[900.0,900.0,1025.0],
-		11:[1300.0,1300.0,900.0], 12:[900.0,900.0,1800.0],
+		9:[900.0,1800.0,650.0], 10:[900.0,900.0,1025.0],
+		11:[1300.0,1300.0,900.0], 12:[950.0,900.0,1900.0],
 	}
 	for wave in [8,9,10,11,12,13]:
 		var g := Siege.new()
@@ -433,15 +435,28 @@ func _trait_combat() -> void:
 	f.traits.ranks = {twins=2,harvest=1,escort=1}
 	f.reinforce("necromancer",1)
 	check(f.lanes[1].size()==2 and f.lanes[1][1].kind=="undead" and f.lanes[1][1].damage==2,"undead escort")
+	check(f.hero.damage==2,"first harvest rank leaves the claw at base damage")
 	a = f.add("monster",1,R.SPAWN+60)
-	a.hp = 3
+	a.hp = 2
 	_tick(f,22)
 	check(not a.alive and f.lanes[0].size()==1 and f.lanes[2].size()==1 and f.lanes[2][0].hp==6 and
-		f.lanes[0][0].damage==2,"harvest claws raise stronger twins in both other lanes")
+		f.lanes[0][0].damage==2,"claw kills still raise stronger twins in both other lanes")
 	var raised = f.lanes[2][0]
 	f.damage(raised,3)
 	check(raised.hp==3 and raised.stats.hp==6 and f.lanes[1][1].stats.hp==5 and R.UNITS.undead.hp==5,
 		"raised undead retain their own maximum HP without changing escorts or base stats")
+	var candidate := preload("res://tests/tune_case.gd").TrialGame.new({damage=1,ms=2000,claw_every=1})
+	var live := Siege.new()
+	for g in [candidate,live]:
+		g.traits.ranks = {harvest=5}
+		g.field.add("necromancer",0,400)
+		check(g.field.add("undead",1,400).damage==6,"harvest still improves every undead")
+	check(candidate.field.hero.damage==7 and live.field.hero.damage==2,
+		"trial can reproduce old harvest without changing live claws")
+	check(candidate.field._wall_stats("cannon").cooldown==2000 and live.field._wall_stats("cannon").cooldown==1300
+		and R.WALL.cannon.damage==2,"trial cannon is isolated from live wall slots")
+	check("Undead" in live.traits.description("harvest",5) and "+5" in live.traits.description("harvest",5),
+		"harvest card lists the actual undead bonus")
 	f = Battle.new()
 	f.traits.ranks = {winter=2,shatter=3,frost=1}
 	f.add("mage",1,500).special_at = 0
@@ -491,6 +506,14 @@ func _advanced_traits() -> void:
 	_tick(f,20)
 	check(f.kills==3 and f.enemies().size()==2,"four-target thrust")
 	f = Battle.new()
+	f.traits.ranks = {pierce=3,breaker=2}
+	f.add("lancer",0,500)
+	a = f.add("monster",2,400)
+	b = f.add("monster",2,490)
+	var distant := f.add("monster",2,820)
+	_tick(f,20)
+	check(a.hp==2 and b.hp==5 and distant.hp==5,"rank three hits only the closest distant-lane foe for flank damage")
+	f = Battle.new()
 	f.traits.ranks = {arc=3}
 	f.add("swordmaster",1,400).special_at = 0
 	a = f.add("brute",1,640)
@@ -539,6 +562,105 @@ func _advanced_traits() -> void:
 	check(f.hero.stats.cooldown==2125 and R.UNITS.ninja.cooldown==2400,"faster throws leave base ninja intact")
 	check(f.hero.ready_at==STEP+136*STEP,"third split rank schedules the next throw after 136 ticks")
 
+func _team_search() -> void:
+	const Case = preload("res://tests/team_case.gd")
+	const Team = preload("res://tests/team.gd")
+	var live := Siege.new()
+	var trial := Case.TeamGame.new(12345,{9:[900,1800,625]})
+	for g in [live,trial]:
+		g.field.now = 500
+		g.field.add("archer",1,300)
+		g.wave = 9
+	check(trial.field.hero.special_at==12845 and live.field.hero.special_at==500+R.UNITS.archer.special,
+		"trial period determines the first cast without changing live stats")
+	check(trial._enemy_interval_ms(2)==625 and live._enemy_interval_ms(2)==R.ENEMY_INTERVALS[9][2],
+		"trial spawn schedule isolated from the live game")
+	check(trial.traits.hero_stats("ninja").cooldown==R.UNITS.ninja.cooldown,"trial keeps initial throws")
+	trial.traits.ranks = {split=3}
+	check(trial.traits.hero_stats("ninja").cooldown==12345,"trial tunes only upgraded throws")
+	var batch := Case.new("archer","cross",{},12345,[])
+	batch.timing = {9:[900,1800,625]}
+	live.wave = 7
+	var opening := batch.decision(live,1)
+	live.wave = 8
+	var changed := batch.decision(live,1)
+	batch.timing = {9:[900,1800,750]}
+	check(changed!=batch.decision(live,1),"distinct spawn timings cannot share a checkpoint")
+	live.wave = 7
+	check(opening==batch.decision(live,1),"schedules can share identical opening waves")
+	# Use a full matrix of known outcomes to exercise the scoring independently
+	# of live combat balance. Losing on wave 11 must not count again on wave 12.
+	var runs := []
+	for weapon in Team.OPTIONS.weapon:
+		for upgrade in Team.OPTIONS.upgrade:
+			for branch in Team.OPTIONS.branch:
+				for lane in Team.OPTIONS.lane:
+					var hp := [12,12,12,12,12,12,12,12,11,9,7,5] if lane!="rush" else [12,12,12,12,12,12,12,12,10,8,0]
+					runs.append({id="/".join(["archer",weapon,upgrade,branch,lane]),hp=hp})
+	var s := Team.summarize("archer",10000,runs)
+	check(s.clears==36 and s.weapons==[12,12,12] and s.damage==[72,108,216,72] and s.defeats==[0,0,18,0],
+		"campaign totals include the last hit once")
+	check(s.fixed_ok and s.fixed==[2,2] and s.fixed_damage==[4,8,8,8],"fixed strategies counted as a subset")
+	runs[0].hp = [12,12,12,12,12,12,12,12,11,6,0]
+	check(Team.summarize("archer",10000,runs).fixed_ok,"wave 11 defeat has no invented wave 12")
+	runs[0].hp = [12,12,12,12,12,12,12,12,11,0]
+	check(not Team.summarize("archer",10000,runs).fixed_ok,"fixed builds must reach wave 11")
+	runs[1] = runs[0]
+	check(Team.summarize("archer",10000,runs).is_empty(),"reject repeated policies")
+	var roster := []
+	for kind in R.HEROES:
+		var member := s.duplicate(true)
+		member.hero = kind
+		member.schedule = 0
+		member.damage = [80,117,131,140]
+		roster.append(member)
+	check(Team.score(roster).acceptable,"admit a balanced roster")
+	roster[0].fixed[1] = 0
+	check(not Team.score(roster).acceptable,"aggregate wins must not hide a weak fixed weapon")
+	roster[0].fixed[1] = 2
+	for member in roster:
+		member.weapons = [11,12,13]
+	check(not Team.score(roster).acceptable,"reject a wider weapon gap")
+	for member in roster:
+		member.weapons = [12,12,12]
+		member.damage = [30,80,145,213]
+	check(not Team.score(roster).acceptable,"reject a late damage spike")
+
+func _fast_combat() -> void:
+	var live := Battle.new()
+	var fast := Battle.new()
+	fast.fast_simulation = true
+	for f in [live,fast]:
+		f.add("monster",1,1000)
+		f.add("monster",2,1000)
+		f._rain(800,3,1)
+	check(live.shots.size()==21 and fast.shots.size()==1,"collapse only the visual rain arrows")
+	# The last landing is at 800+628 ms, between tick 91 and tick 92.
+	var same := true
+	for i in 92:
+		_tick(live,1)
+		_tick(fast,1)
+		for lane in [1,2]:
+			var hp: int = live.lanes[lane][0].hp
+			if hp!=fast.lanes[lane][0].hp or hp!=(5 if i<91 else lane+1):
+				same = false
+	check(same and live.shots.is_empty() and fast.shots.is_empty(),"echo rain exact tick and lane bonus")
+	check(not live.effects.is_empty() and fast.effects.is_empty(),"only the simulator drops cosmetic effects")
+	for f in [live,fast]:
+		f.clear_field()
+		f.add("soldier",0,500).frozen_until = 5000
+		f.add("lancer",0,499)
+		f.add("monster",0,600)
+		f._move(0,0.5)
+		# An enemy behind a player must not block that player's movement.
+		f.add("soldier",1,600)
+		f.add("monster",1,580)
+		f._move(1,0.5)
+	check(fast.hero.x>500 and fast.lanes[0][2].x==live.lanes[0][2].x
+		and fast.lanes[0][2].x==fast.hero.x+R.CONTACT,"enemy follows the overtaking hero")
+	check(fast.lanes[1][0].x==live.lanes[1][0].x and fast.lanes[1][0].x>600,
+		"crossed lines fall back to directional targeting")
+
 func _weapons() -> void:
 	for kind in R.WEAPONS:
 		var f := Battle.new()
@@ -559,7 +681,18 @@ func _weapons() -> void:
 		else:
 			_tick(f,ceili(last_flight/STEP))
 		check(f.lanes[0][0].hp==5-R.WALL[kind].damage,kind+" damage")
-		check(f.lanes[2][0].hp==(4 if kind=="cannon" else 5),kind+" targeting")
+		check(f.lanes[2][0].hp==(3 if kind=="cannon" else 5),kind+" targeting")
+	var battery := Battle.new()
+	battery.slots[0] = "cannon"
+	for lane in 3:
+		battery.add("brute",lane,420)
+	_tick(battery,1)
+	var fired: float = battery.last_fired[0]
+	_tick(battery,83)
+	check(battery.last_fired[0]==fired and battery.enemies().all(func(u): return u.hp==10),
+		"cannon deals 2 to all three lanes, still reloading after 1296.875 ms")
+	_tick(battery,1)
+	check(battery.last_fired[0]==fired+84*STEP,"cannon reloads on first tick at or after 1300 ms")
 
 	# At 64 Hz a 480 ms reload takes 31 ticks and a 1250 ms reload takes 80.
 	for kind in ["cross","gun"]:
@@ -620,8 +753,8 @@ func _speed() -> void:
 		g.field.slots = ["wood","cross"]
 		g.field.attack_level = 2
 		g.traits.ranks = {echo=8}
-		for expected in [[43984.375,54,1,845,11],[50750.0,51,3,400,8],
-				[57875.0,79,2,637,6],[65859.375,81,1,880,5]]:
+		for expected in [[43625.0,53,2,840,10], [51921.875,50,4,390,6],
+				[60359.375,79,2,627,4], [50390.625,62,3,813,0]]:
 			if g.gold>=R.ATTACK_COST:
 				g.upgrade(true)
 			g.queue_hero(1)

@@ -10,6 +10,11 @@ const CASES := {
 
 # At the time of the first hero comparison, all runners got the longer freeze.
 class HeroPass extends "res://game/traits.gd":
+	func hero_stats(hero: String) -> Dictionary:
+		var stats := super.hero_stats(hero)
+		stats.special = 5000 if hero=="mage" else 10000
+		return stats
+
 	func freeze_ms(level: int, same_lane: bool, enemy: Fighter) -> int:
 		if same_lane or enemy.kind=="runner":
 			return 1500 if level else 1000

@@ -16,8 +16,10 @@ class TrialTraits extends "res://game/traits.gd":
 
 	func hero_stats(hero: String) -> Dictionary:
 		var stats := super.hero_stats(hero)
-		if hero=="ninja":
-			stats.cooldown = R.UNITS.ninja.cooldown
+		if hero in ["archer","swordmaster","mage"]:
+			stats.special = 5000 if hero=="mage" else 10000
+		else:
+			stats.cooldown = {"lancer":1600,"necromancer":1800,"ninja":2400}[hero]
 		return stats
 
 # Both archived experiments used the original 0.5s crossbow.

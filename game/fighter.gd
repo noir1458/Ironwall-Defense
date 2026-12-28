@@ -33,7 +33,6 @@ func _init(type: String, row: int, at: float, now: float, wave := 1):
 	hp = stats.hp
 	damage = stats.damage
 	hero = kind in R.HEROES
-	special_at = now + stats.get("special", 0)
 
 func pos() -> Vector2:
 	return Vector2(x, R.LANES[lane])

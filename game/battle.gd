@@ -9,6 +9,8 @@ signal killed
 signal hero_hp_changed(hp: int)
 
 var now := 0.0
+# Only the batch simulator opts in. Attack timings and missile arrivals still tick.
+var fast_simulation := false
 var traits := Traits.new()
 var lanes := [[], [], []]
 var hero: Fighter
@@ -30,6 +32,7 @@ func add(kind: String, lane: int, x: float, wave := 1) -> Fighter:
 	elif unit.hero:
 		hero = unit
 		unit.stats = traits.hero_stats(kind)
+		unit.special_at = now + unit.stats.get("special",0)
 		unit.hp = unit.stats.hp
 		unit.damage = unit.stats.damage
 	elif kind == "undead":
@@ -97,6 +100,8 @@ func damage(unit: Fighter, amount: int, attacker: Fighter = null) -> bool:
 	return true
 
 func effect(kind: String, where: Vector2, duration: float, extra := {}) -> void:
+	if fast_simulation:
+		return
 	var fx := {kind=kind, pos=where, born=now, duration=duration}
 	fx.merge(extra)
 	effects.append(fx)
@@ -112,7 +117,7 @@ func enemies() -> Array:
 func _closest(unit: Fighter) -> Fighter:
 	var target: Fighter
 	var distance := INF
-	for other in lanes[unit.lane]:
+	for other: Fighter in lanes[unit.lane]:
 		if unit.enemy == other.enemy:
 			continue
 		var d: float = (unit.x - other.x) if unit.enemy else (other.x - unit.x)
@@ -149,9 +154,10 @@ func _ninja_targets(ninja: Fighter) -> Array:
 
 func _flank_targets(lancer: Fighter) -> Array:
 	var victims := []
-	var count := traits.flank_targets(traits.rank("pierce"))
-	for lane in [lancer.lane-1,lancer.lane+1]:
-		if lane<0 or lane>=lanes.size():
+	var level := traits.rank("pierce")
+	for lane in lanes.size():
+		var count := traits.flank_targets(level,absi(lane-lancer.lane))
+		if count==0:
 			continue
 		var targets := []
 		for foe in lanes[lane]:
@@ -350,13 +356,25 @@ func _rain(delay := 0.0, amount := 1, lane := -1) -> void:
 	# Share a counter so the entire volley inflicts only one hit per living target.
 	# Keep the firing lane even if the archer is recalled before the arrows land.
 	var volley := {remaining=21,damage=mini(amount,2),lane=lane,bonus=maxi(0,amount-2)}
+	var last_hit := now
 	for i in 21:
+		var born := now + delay + (i%7)*34
+		var duration := 360 + (i%4)*32
+		if fast_simulation:
+			last_hit = maxf(last_hit,born+duration)
+			continue
 		var x := 175 + (i * 149) % 973
 		var dest := Vector2(x, R.LANES[i % 3] - 20 + (i * 23) % 41)
 		shots.append({kind="rain", start=Vector2(x,174-(i%4)*15), end=dest,
-			born=now + delay + (i%7)*34, duration=360 + (i%4)*32, volley=volley, angle=-0.1 + (i%3)*0.1})
+			born=born, duration=duration, volley=volley, angle=-0.1 + (i%3)*0.1})
+	# The volley does damage once, when the last arrow lands.
+	if fast_simulation:
+		volley.remaining = 1
+		shots.append({kind="rain",end=Vector2.ZERO,born=last_hit,duration=0,volley=volley})
 
 func _advance_missiles() -> void:
+	if shots.is_empty():
+		return
 	for p in shots.duplicate():
 		if now < p.born + p.duration:
 			continue
@@ -420,15 +438,27 @@ func _fire_wall(index: int) -> void:
 		_launch(kind, Vector2(149,y), nearest, weapon.damage)
 
 func _move(lane: int, seconds: float) -> void:
-	var players: Array = lanes[lane].filter(func(u): return not u.enemy)
-	var monsters: Array = lanes[lane].filter(func(u): return u.enemy)
-	players.sort_custom(func(a,b): return a.x > b.x)
-	monsters.sort_custom(func(a,b): return a.x < b.x)
+	var players := []
+	var monsters := []
+	for unit: Fighter in lanes[lane]:
+		if unit.enemy:
+			monsters.append(unit)
+		else:
+			players.append(unit)
+	if players.size()>1:
+		players.sort_custom(func(a,b): return a.x > b.x)
+	if monsters.size()>1:
+		monsters.sort_custom(func(a,b): return a.x < b.x)
+	# Until the lines cross, everyone on one side faces the same nearest opponent.
+	# Allies move first. A hero can overtake a soldier, so track the new front.
+	var front: Fighter = null if monsters.is_empty() else monsters[0]
+	var ordered: bool = fast_simulation and (not front or players.is_empty() or players[0].x<=front.x)
 	for side in [players, monsters]:
 		var ahead: Fighter
-		for unit in side:
-			var other := _closest(unit)
+		var next_front: Fighter
+		for unit: Fighter in side:
 			var stopped: bool = unit.action != "" or unit.frozen_until > now
+			var other := front if ordered or stopped else _closest(unit)
 			if not stopped and (not other or absf(unit.x - other.x) > unit.stats.reach):
 				var distance: float = unit.stats.speed * seconds
 				if unit.enemy:
@@ -445,18 +475,22 @@ func _move(lane: int, seconds: float) -> void:
 					unit.x = minf(unit.x + distance, limit)
 			if not unit.hero:
 				ahead = unit
+			if ordered and not unit.enemy and (not next_front or unit.x>next_front.x):
+				next_front = unit
+		front = next_front
 
 func advance(time: float, dt: float) -> void:
 	now = time
-	effects = effects.filter(func(fx): return now < fx.born + fx.duration)
+	if not effects.is_empty():
+		effects = effects.filter(func(fx): return now < fx.born + fx.duration)
 	_advance_missiles()
 	for row in lanes:
-		for unit in row.duplicate():
-			if unit.alive:
+		for unit: Fighter in row.duplicate():
+			if unit.alive and not unit.action.is_empty():
 				_advance_action(unit, dt)
 	_special()
 	for i in 3:
-		for unit in lanes[i].duplicate():
+		for unit: Fighter in lanes[i].duplicate():
 			if unit.enemy and unit.x <= R.EXIT:
 				passed += 1
 				var loss: int = R.BREACH_DAMAGE[unit.kind]

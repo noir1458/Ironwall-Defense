@@ -8,6 +8,20 @@ fi
 if [ "${1:-}" = "--balance" ]; then
     exec ./Play.command --headless --script res://tests/balance.gd
 fi
+case "${1:-}" in
+    --fast|--benchmark)
+        exec ./Play.command --headless --script res://tests/balance.gd -- "$@" ;;
+    --tune)
+        shift
+        if [ "${1:-}" = "team" ]; then
+            shift
+            exec ./Play.command --headless --script res://tests/team.gd -- "$@"
+        fi
+        exec ./Play.command --headless --script res://tests/tune.gd -- "$@" ;;
+    --bot)
+        shift
+        exec ./Play.command --headless --script res://tests/bot.gd -- "$@" ;;
+esac
 if [ "${1:-}" = "--effects" ]; then
     exec ./Play.command --headless --script res://tests/effects.gd
 fi

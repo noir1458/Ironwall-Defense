@@ -6,15 +6,18 @@ const GAME = preload("res://main.tscn")
 const EXPECTED := {
 	"idle": [[19,8,290,4,72015.625],[17,4,460,0,51140.625]],
 	"wood": [[27,0,270,12,58343.75],[27,0,540,12,55828.125],[19,9,730,1,67468.75]],
-	"archer": [[27,0,270,12,38203.125],[27,0,540,12,27984.375],[28,0,820,12,33031.25]]
+	"archer": [[27,0,270,12,40609.375], [27,0,540,12,29312.5], [28,0,820,12,33718.75]]
 }
 const SPEEDS := {"4x":[4], "1x":[1], "2x":[2], "mixed":[1,4,2,4]}
 const SWITCH_AT_MS := [6000,14000,26000]
-const NINJA_HP_9_TO_12 := {"shop":[12,8,3,0], "shop_top":[12,8,3,3], "gun_attack":[12,9,8,8]}
-const NINJA_FINAL := {
-	"shop":[79,3,865,0,63531.25],
-	"shop_top":[82,0,874,3,64546.875],
-	"gun_attack":[82,0,791,8,61593.75],
+const CAMPAIGN_HP := {
+	"shop":[12,8,3,0], "shop_top":[12,8,3,3], "gun_attack":[12,9,8,8], "cannon_attack":[12,12,12,10],
+}
+const CAMPAIGN_FINAL := {
+	"shop":[65,3,823,0,51828.125],
+	"shop_top":[82,0,874,3,64500.0],
+	"gun_attack":[82,0,791,8,64921.875],
+	"cannon_attack":[80,2,603,10,83500.0],
 }
 var folder := ProjectSettings.globalize_path("res://reports")
 var record_path: String
@@ -151,8 +154,8 @@ func _run() -> void:
 	FileAccess.open(folder.path_join(".gdignore"),FileAccess.WRITE).close()
 	record_path = folder.path_join("record-%d.cfg" % Time.get_ticks_usec())
 	if "--campaign" in OS.get_cmdline_user_args():
-		for mode in NINJA_HP_9_TO_12:
-			await _ninja_campaign(mode)
+		for mode in CAMPAIGN_HP:
+			await _campaign(mode)
 			if FileAccess.file_exists(record_path):
 				DirAccess.remove_absolute(record_path)
 		_finish("campaign.json")
@@ -174,21 +177,26 @@ func _finish(filename: String) -> void:
 	quit(1 if errors else 0)
 
 # Play both sides of the round-12 decision through the same controls as a player.
-func _ninja_campaign(mode: String) -> void:
+func _campaign(mode: String) -> void:
 	var gun := mode=="gun_attack"
+	var cannon := mode=="cannon_attack"
+	var hero := "necromancer" if cannon else "ninja"
+	var weapon := "cannon" if cannon else ("gun" if gun else "cross")
 	await _open()
 	await _click(405,94)
 	await _click(137,310)
 	await _click(740,25)
-	await _click(1025,94)
+	await _click(365+132*game.R.HEROES.find(hero),94)
 	await _set_speed(4)
-	check(game.hero_kind=="ninja" and game.field.slots[0]=="wood","campaign opening")
+	check(game.hero_kind==hero and game.field.slots[0]=="wood","campaign opening")
 	for wave in range(1,13):
-		if wave==(3 if gun else 2):
+		if wave==(2 if weapon=="cross" else 3):
 			await _click(590,25)
-			await _click(745 if gun else 575,94)
+			if cannon:
+				await _save("cannon-shop")
+			await _click(405+170*game.R.WEAPONS.find(weapon),94)
 			await _click(137,418)
-			check(game.field.slots[1]==("gun" if gun else "cross"),"second weapon")
+			check(game.field.slots[1]==weapon,"second weapon")
 		if game.gold>=game.R.ATTACK_COST:
 			var level: int = game.field.attack_level
 			await _click(440,25)
@@ -196,7 +204,7 @@ func _ninja_campaign(mode: String) -> void:
 			check(game.field.attack_level==level+1,"buy attack")
 		var top := mode=="shop_top" and wave==12
 		await _click(610,278 if top else 360)
-		check(game.hero_lane==(0 if top else 1),"reserve ninja")
+		check(game.hero_lane==(0 if top else 1),"reserve "+hero)
 		if wave>=9:
 			await _save(mode+"-forecast"+str(wave))
 		var start: float = game.now
@@ -208,6 +216,11 @@ func _ninja_campaign(mode: String) -> void:
 			if not game.active:
 				break
 			await process_frame
+			if cannon and wave==3 and not captured and game.now-game.field.last_fired[1]>=300:
+				var volley: Array = game.field.shots.filter(func(p): return p.kind=="cannon" and p.born==game.field.last_fired[1])
+				if volley.size()==3:
+					await _save("cannon-volley")
+					captured = true
 			if wave==12 and gun and not boss_shot and game.now-start>=5000:
 				await _save("health-boss12")
 				boss_shot = true
@@ -221,18 +234,22 @@ func _ninja_campaign(mode: String) -> void:
 		var elapsed: float = game.now-start
 		results.append({mode=mode,hero=game.hero_kind,wave=wave,killed=f.kills,escaped=f.passed,
 			castle_hp=f.castle_hp,gold=game.gold,attack_level=f.attack_level,elapsed_ms=elapsed,clear=game.choosing})
-		check(game.choosing==(wave<12 or gun or top) and not game.active,"campaign outcome %s %d" % [mode,wave])
+		check(game.choosing==(wave<12 or CAMPAIGN_HP[mode][-1]>0) and not game.active,"campaign outcome %s %d" % [mode,wave])
 		if wave>=9:
-			check(f.castle_hp==NINJA_HP_9_TO_12[mode][wave-9],"ninja castle HP %s %d" % [mode,wave])
+			check(f.castle_hp==CAMPAIGN_HP[mode][wave-9],"campaign castle HP %s %d" % [mode,wave])
 		if wave==12:
-			check([f.kills,f.passed,game.gold,f.castle_hp,elapsed]==NINJA_FINAL[mode],"final ninja result "+mode)
+			check([f.kills,f.passed,game.gold,f.castle_hp,elapsed]==CAMPAIGN_FINAL[mode],"final result "+mode)
 			await _save(mode+"-result12")
 			print(JSON.stringify(results.back()))
 		if not game.choosing:
 			break
-		var attack := gun and wave%2==0
+		if cannon and wave==2:
+			await _save("harvest-offer")
+		if cannon and wave==3:
+			check(captured,"cannon fires at three lanes in one volley")
+		var attack := mode.ends_with("_attack") and wave%2==0
 		await _click(640 if attack else 316,512)
-		check(not game.choosing and game.traits.points("ninja")==wave,"choose campaign trait")
+		check(not game.choosing and game.traits.points(hero)==wave,"choose campaign trait")
 		if wave==12:
 			await _click(890,25)
 			await _save(mode+"-summary12")
@@ -263,6 +280,8 @@ func _play_strategy(strategy: String, mode: String) -> void:
 		await _click(740,25)
 		await _click(365,94)
 		check(scene.get_node("HUD").tab == 2 and game.hero_kind == "archer", "hero tab")
+		if capture:
+			await _save("base-archer")
 	for wave in range(1,EXPECTED[strategy].size()+1):
 		await _set_speed(speeds[0])
 		var switches := 0
@@ -442,9 +461,8 @@ func _hero_gallery() -> void:
 		var kind: String = game.R.HEROES[i]
 		print("Checking combat and redeployment: ",kind)
 		check(game.hero_kind==kind, "select "+kind)
-		if kind in ["lancer","mage","ninja"]:
-			await _save("base-"+kind)
-		if kind in ["swordmaster","mage","ninja"]:
+		await _save("base-"+kind)
+		if kind in ["lancer","swordmaster","mage","ninja"]:
 			await _click(890,25)
 			_move_pointer(531,92)
 			await process_frame

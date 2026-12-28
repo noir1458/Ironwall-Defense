@@ -16,11 +16,11 @@ const RED := "ff8d98"
 const BRANCH_COLORS := ["8fe9ff", YELLOW, MINT]
 const BRANCH_TITLES := ["SIGNATURE", "ATTACK", "SURVIVAL"]
 const BASE_SKILLS := {
-	"archer": "Arrow rain deals 1 damage to every enemy every 10s.",
+	"archer": "Arrow rain deals 1 damage to every enemy every %s.",
 	"lancer": "Pierce 2 foes. Hit 1 foe per adjacent lane within %d px for 1 damage." % R.FLANK_RANGE,
-	"swordmaster": "Every 10s, Iaido deals 5 damage to all enemies within 125 px.",
+	"swordmaster": "Every %s, Iaido deals 5 damage to all enemies within 125 px.",
 	"necromancer": "Claw kills raise one undead in another lane to block advancing foes.",
-	"mage": "Every 5s, freeze foes for 1s in your lane or at %d HP or less. Others freeze for 0.65s." % Traits.LONG_FREEZE_HP,
+	"mage": "Every %%s, freeze foes for 1s in your lane or at %d HP or less. Others freeze for 0.65s." % Traits.LONG_FREEZE_HP,
 	"ninja": "Hit one foe per lane. Stars deal 2 damage in your lane and 1 elsewhere."
 }
 const ENEMY_COLORS := {"monster":"ffc0c8", "runner":"ffe0a3", "brute":"ffb66e", "boss":YELLOW}
@@ -274,9 +274,12 @@ func _preview_base_stats() -> void:
 		var kind: String = R.HEROES[i]
 		var stats: Dictionary = R.UNITS[kind]
 		_panel(Vector2(702,196),Vector2(894,82),"101c25",YELLOW)
-		_text(702,178,"%s   •   BASE HP %d   •   DMG %d   •   RANGE %d px   •   COOLDOWN %.1fs" % [
-			kind.to_upper(),stats.hp,stats.damage,roundi(stats.reach),stats.cooldown/1000.0],14,YELLOW)
-		_text(702,213,BASE_SKILLS[kind],14,PALE,true,false)
+		_text(702,178,"%s   •   BASE HP %d   •   DMG %d   •   RANGE %d px   •   COOLDOWN %s" % [
+			kind.to_upper(),stats.hp,stats.damage,roundi(stats.reach),R.seconds_label(stats.cooldown)],14,YELLOW)
+		var skill: String = BASE_SKILLS[kind]
+		if stats.has("special"):
+			skill = skill % R.seconds_label(stats.special)
+		_text(702,213,skill,14,PALE,true,false)
 		return
 
 func _branch_box(i: int) -> Rect2:
