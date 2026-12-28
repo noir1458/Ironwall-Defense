@@ -11,9 +11,13 @@ const EXPECTED := {
 const SPEEDS := {"4x":[4], "1x":[1], "2x":[2], "mixed":[1,4,2,4]}
 const SWITCH_AT_MS := [6000,14000,26000]
 const CAMPAIGN_HP := {
+	"guard":[12,8,2,2],
+	"cover":[11,11,11,7],
 	"shop":[12,6,1,0], "shop_top":[12,6,1,1], "gun_attack":[10,8,7,7], "cannon_attack":[9,6,6,4],
 }
 const CAMPAIGN_FINAL := {
+	"guard":[75,7,479,2,88625.0],
+	"cover":[76,6,849,7,68218.75],
 	"shop":[58,1,792,0,44359.375],
 	"shop_top":[82,0,864,1,64500.0],
 	"gun_attack":[82,0,786,7,64921.875],
@@ -199,8 +203,10 @@ func _finish(filename: String) -> void:
 func _campaign(mode: String) -> void:
 	var gun := mode=="gun_attack"
 	var cannon := mode=="cannon_attack"
-	var hero := "necromancer" if cannon else "ninja"
-	var weapon := "cannon" if cannon else ("gun" if gun else "cross")
+	var guard := mode=="guard"
+	var survival := mode=="cover"
+	var hero := "archer" if survival else ("necromancer" if cannon else "ninja")
+	var weapon := "cannon" if cannon or guard else ("gun" if gun else "cross")
 	await _open()
 	await _click(405,94)
 	await _click(137,310)
@@ -231,6 +237,7 @@ func _campaign(mode: String) -> void:
 		check(game.active and game.wave==wave,"start campaign wave")
 		var captured := false
 		var boss_shot := false
+		var guard_shot := false
 		for frame in 1500:
 			if not game.active:
 				break
@@ -240,6 +247,13 @@ func _campaign(mode: String) -> void:
 				if volley.size()==3:
 					await _save("cannon-volley")
 					captured = true
+			if guard and not guard_shot and game.active:
+				if wave==11 and game.field.passed>=6:
+					await _save("guard-limit11")
+					guard_shot = true
+				if wave==12 and game.field.effects.any(func(fx): return fx.kind=="cover" and fx.points==2):
+					await _save("guard-double12")
+					guard_shot = true
 			if wave==12 and gun and not boss_shot and game.now-start>=5000:
 				await _save("health-boss12")
 				boss_shot = true
@@ -254,6 +268,15 @@ func _campaign(mode: String) -> void:
 		results.append({mode=mode,hero=game.hero_kind,wave=wave,killed=f.kills,escaped=f.passed,
 			castle_hp=f.castle_hp,gold=game.gold,attack_level=f.attack_level,elapsed_ms=elapsed,clear=game.choosing})
 		check(game.choosing==(wave<12 or CAMPAIGN_HP[mode][-1]>0) and not game.active,"campaign outcome %s %d" % [mode,wave])
+		if survival or guard:
+			results.back().guarded_enemies = f.guarded_enemies.duplicate()
+			results.back().cover_used = f.cover_used
+		if guard and wave==11:
+			check(guard_shot and f.guarded_enemies==[5,0,2] and f.cover_used==7,"lane limit leaves guard for the other lane")
+		if guard and wave==12:
+			check(guard_shot and f.guarded_enemies==[5,0,2] and f.cover_used==9,"two heavy blocks count as two enemies")
+		if survival and wave==9:
+			check(f.cover_used==2 and f.passed==3,"deployed archer guards two crossings")
 		if wave>=9:
 			check(f.castle_hp==CAMPAIGN_HP[mode][wave-9],"campaign castle HP %s %d" % [mode,wave])
 		if wave==12:
@@ -267,7 +290,17 @@ func _campaign(mode: String) -> void:
 		if cannon and wave==3:
 			check(captured,"cannon fires at three lanes in one volley")
 		var attack := mode.ends_with("_attack") and wave%2==0
-		await _choose_card(game.traits.TREE[hero][1 if attack else 0])
+		var pick: String = game.traits.TREE[hero][1 if attack else 0]
+		if guard:
+			pick = "smoke" if wave in [3,6] else "vanish"
+		elif survival and wave>=4 and wave<=9:
+			pick = "siphon" if wave in [6,9] else "pin"
+			if wave==9:
+				await _save("cover-evolution")
+				await _click(474,599)
+				await _save("cover-tree")
+				await _click(640,654)
+		await _choose_card(pick)
 		check(not game.choosing and game.traits.points(hero)==wave,"choose campaign trait")
 		if wave==12:
 			await _click(890,25)

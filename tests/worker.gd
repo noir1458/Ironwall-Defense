@@ -3,13 +3,16 @@ extends SceneTree
 const Team = preload("res://tests/team_case.gd")
 const Trial = preload("res://tests/tune_case.gd")
 const Balance = preload("res://tests/balance.gd")
+const Survival = preload("res://tests/survival.gd")
 const Search = preload("res://tests/bot.gd")
 
 func _initialize() -> void:
 	var specs = Marshalls.base64_to_variant(OS.get_cmdline_user_args()[0])
 	for spec in specs:
 		var batch
-		if spec.has("period"):
+		if spec.has("survival"):
+			batch = Survival.Batch.new(spec.kind,spec.weapon,spec.modes,spec.fast,spec.variant)
+		elif spec.has("period"):
 			batch = Team.new(spec.kind,spec.weapon,spec.choices,spec.period,spec.schedules)
 		elif spec.has("policy"):
 			batch = Trial.new(spec.policy,spec.params)

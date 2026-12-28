@@ -2,6 +2,10 @@ extends RefCounted
 ## Branch IDs belong to one hero each. Only this run's ranks are mutable.
 const R = preload("res://game/rules.gd")
 const Fighter = preload("res://game/fighter.gd")
+const COVER_COST := 4
+const COVER_UNLOCK := 4
+const COVER_PER_LANE := 5
+const COVER_PER_ENEMY := 2
 const LONG_FREEZE_HP := 6
 const SPLIT_COOLDOWN := 2125
 const TREE := {
@@ -133,6 +137,18 @@ func points(hero: String) -> int:
 	for id in TREE[hero]:
 		total += rank(id) + rank(SKILL[id])
 	return total
+
+# Both learning and evolving cost a reward, just like a core rank.
+func survival_points(hero: String) -> int:
+	var root: String = TREE[hero][2]
+	return rank(root) + rank(SKILL[root])
+
+func cover_limit(hero: String, preview := "") -> int:
+	var root: String = TREE[hero][2]
+	var skill: String = SKILL[root]
+	var spent := survival_points(hero) + int(preview==root or preview==skill)
+	var evolved := rank(skill)+int(preview==skill)==2
+	return spent-COVER_UNLOCK+1+int(evolved) if spent>=COVER_UNLOCK else 0
 
 func max_hp(hero: String) -> int:
 	return R.UNITS[hero].hp + 5 * rank(TREE[hero][2])

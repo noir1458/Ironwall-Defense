@@ -28,11 +28,16 @@ var last_fired := [-10000.0, -10000.0]
 var _deployed := false
 var _blocked := 0
 var _revived := false
+var cover_used := 0
+# Guard points are shared. The lane limit counts enemies, even on a two-point block.
+var guarded_enemies: Array[int] = [0,0,0]
 
 func begin_round() -> void:
 	_deployed = false
 	_blocked = 0
 	_revived = false
+	cover_used = 0
+	guarded_enemies.fill(0)
 
 func _freeze(unit: Fighter, duration: int) -> void:
 	if duration>0:
@@ -560,6 +565,35 @@ func _move(lane: int, seconds: float) -> void:
 				next_front = unit
 		front = next_front
 
+func cover_left(kind: String) -> int:
+	return maxi(0,traits.cover_limit(kind)-cover_used)
+
+func _guard_points(unit: Fighter, damage_due: int) -> int:
+	if not hero or hero.lane==unit.lane or hero.hp<=Traits.COVER_COST:
+		return 0
+	if guarded_enemies[unit.lane]>=Traits.COVER_PER_LANE:
+		return 0
+	var available := mini(cover_left(hero.kind),Traits.COVER_PER_ENEMY)
+	var affordable := floori(float(hero.hp-1)/Traits.COVER_COST)
+	return mini(damage_due,mini(available,affordable))
+
+func _breach(unit: Fighter) -> void:
+	passed += 1
+	var loss: int = R.BREACH_DAMAGE[unit.kind]
+	var points := _guard_points(unit,loss)
+	if points>0:
+		# Paying HP is not an attack. It cannot proc retaliation, parry or revival.
+		cover_used += points
+		guarded_enemies[unit.lane] += 1
+		hero.hp -= Traits.COVER_COST*points
+		hero_hp_changed.emit(hero.hp)
+		loss -= points
+		effect("cover",unit.pos(),1100,{source=hero.pos(),points=points})
+	if loss>0:
+		castle_hp = maxi(0,castle_hp-loss)
+		effect("breach",unit.pos(),1400,{damage=loss})
+	remove(unit)
+
 func advance(time: float, dt: float) -> void:
 	now = time
 	if not effects.is_empty():
@@ -573,11 +607,7 @@ func advance(time: float, dt: float) -> void:
 	for i in 3:
 		for unit: Fighter in lanes[i].duplicate():
 			if unit.enemy and unit.x <= R.EXIT:
-				passed += 1
-				var loss: int = R.BREACH_DAMAGE[unit.kind]
-				castle_hp = maxi(0, castle_hp - loss)
-				effect("breach", unit.pos(), 1400, {damage=loss})
-				remove(unit)
+				_breach(unit)
 				if castle_hp == 0:
 					return
 			else:

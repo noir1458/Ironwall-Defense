@@ -210,6 +210,10 @@ func _castle_status() -> void:
 	for i in R.CASTLE_HP:
 		_panel(Vector2(29+segment*i,129),Vector2(segment-2,11),color if i<hp else "283b48",BASE,0,1,3)
 	for fx in game.field.effects:
+		if fx.kind=="cover":
+			var t: float = (game.now-fx.born)/fx.duration
+			_text(86,fx.pos.y+16-12*t,_t("Guard ×%d","수호 ×%d") % fx.points,15,MINT,true,true,3,1.0-t*t)
+			_text(fx.source.x,fx.source.y-55-12*t,_t("Guard −%d HP","수호 −%d HP") % (Traits.COVER_COST*fx.points),13,YELLOW,true,true,3,1.0-t*t)
 		if fx.kind == "breach":
 			var t: float = (game.now - fx.born) / fx.duration
 			_text(94,fx.pos.y - 32*t,"-%d HP" % fx.damage,15,RED,true,true,3,1.0-t*t)
@@ -466,7 +470,12 @@ func _tree() -> void:
 			_text(x,y-41,state,13,color if learned or ready else SILVER)
 			_text(x,y-12,_title(id) if not j else _title(skill,j),18,PALE if learned or ready else SILVER)
 			_text(x,y+28,_desc(id,maxi(rank,1)) if not j else _desc(skill,j),14,PALE if learned else SILVER,true,false,0,1,5,306)
-	_button("back",Vector2(640,654),Vector2(244,46),_t("Back to rewards","카드 선택으로") if game.choosing else _t("Back to camp","주둔지로"),_toggle_tree,MINT,true)
+	_text(640,602,_t("Guard starts at %d Survival picks. Gain 1 point per round, +1 per further pick and +1 extra on evolution.",
+		"생존 %d장부터 라운드당 수호 1점  ·  이후 한 장마다 1점 증가  ·  생존 스킬 진화 시 추가 1점") % Traits.COVER_UNLOCK,14,MINT)
+	_text(640,624,_t("While deployed, spend %d HP per damage blocked in other lanes. Keep 1 HP. Max %d points per enemy and %d enemies per lane.",
+		"출전 중 다른 줄의 성 피해를 1점당 체력 %d로 막아요. 체력은 1 이상 남기며 적 하나당 최대 %d점, 한 줄당 %d명까지 막아요.") % [
+		Traits.COVER_COST,Traits.COVER_PER_ENEMY,Traits.COVER_PER_LANE],13,SILVER)
+	_button("back",Vector2(640,664),Vector2(244,46),_t("Back to rewards","카드 선택으로") if game.choosing else _t("Back to camp","주둔지로"),_toggle_tree,MINT,true)
 
 func _trait_draft() -> void:
 	draw_rect(Rect2(0,0,1280,720),Color("0b1924ed"))
@@ -502,6 +511,13 @@ func _trait_draft() -> void:
 			draw_arc(Vector2(x,333),43,0,TAU,64,Color(color),2,true)
 		_text(x,401,_title(id,level+1),21,PALE,true,true,0,1,3,274)
 		_text(x,449,_desc(id,level+1),15,"d5e1ea",true,false,0,1,6,274)
+		if branch==2:
+			var points: int = game.traits.survival_points(game.hero_kind)+1
+			var limit: int = game.traits.cover_limit(game.hero_kind,id)
+			var note := _t("Unlock Guard   ·   %d / %d","수호 해금까지   %d / %d") % [points,Traits.COVER_UNLOCK]
+			if limit:
+				note = _t("Guard %d pts / round   ·   %d HP per pt","라운드당 수호 %d점   ·   1점당 체력 %d") % [limit,Traits.COVER_COST]
+			_text(x,481,note,13,MINT)
 		var button := _t("Rank %d  →  %d","%d단계  →  %d단계") % [level,level+1] if level else _t("Learn trait","특성 습득")
 		if advanced:
 			button = _t("Evolve skill","스킬 진화") if level else _t("Learn skill","스킬 습득")
@@ -584,6 +600,24 @@ func _lane(i: int) -> void:
 	_panel(Vector2(179,y+27.5),Vector2(38,7),"102a32","6c9eaa",1,0.86)
 	draw_rect(Rect2(161,y+25,36*game.progress(i),5),Color(YELLOW if queued else "4cc9f0"))
 
+func _guard_status(limit: int) -> void:
+	var remaining: int = game.field.cover_left(game.hero_kind) if game.active else limit
+	var ready: bool = game.hero_status=="deployed" and game.hp>Traits.COVER_COST and remaining>0
+	var usable := false
+	if game.active and limit>Traits.COVER_PER_LANE:
+		_text(311,588,_t("Guard by lane","줄별 수호"),14,PALE)
+		for i in 3:
+			var count: int = game.field.guarded_enemies[i]
+			var full := count>=Traits.COVER_PER_LANE
+			var available: bool = ready and game.hero_lane!=i and not full
+			usable = usable or available
+			var color := YELLOW if full else (MINT if available else SILVER)
+			_text(311,618+28*i,_t("Lane %d   %d / %d","%d번 줄   %d / %d") % [i+1,count,Traits.COVER_PER_LANE],13,color)
+	else:
+		usable = ready
+	_text(125,693,_t("Guard  %d / %d   ·   %d HP per pt","수호  %d / %d   ·   1점당 체력 %d") % [
+		remaining,limit,Traits.COVER_COST],13,MINT if usable else SILVER)
+
 func _controls() -> void:
 	draw_rect(Rect2(0,558,1280,162),Color(BASE))
 	draw_rect(Rect2(0,558,1280,2),Color("315460"))
@@ -605,6 +639,9 @@ func _controls() -> void:
 	_portrait(Vector2(48,598),1.0)
 	_text(86,584,_name(game.hero_kind),14,PALE,false)
 	_text(86,606,state,13,color,false)
+	var limit: int = game.traits.cover_limit(game.hero_kind)
+	if limit:
+		_guard_status(limit)
 	_button("return",Vector2(125,650),Vector2(200,44),_t("Recall hero","영웅 회수"),game.recall,YELLOW,false,game.hero_status=="deployed")
 	if not game.active:
 		_text(640,586,game.round_text(),15,PALE)

@@ -64,6 +64,14 @@ func _effect(fx: Dictionary, t: float) -> void:
 	draw_set_transform(fx.pos)
 	var gold := Color(Color("ffdf7f"), 1-t)
 	match fx.kind:
+		"cover":
+			var tint := Color(Color("72e5c1"),1-t)
+			draw_set_transform(fx.pos+Vector2(34,-14*t))
+			var shield := PackedVector2Array([Vector2(0,-17),Vector2(14,-12),Vector2(11,7),Vector2(0,17),Vector2(-11,7),Vector2(-14,-12),Vector2(0,-17)])
+			draw_colored_polygon(shield,Color(Color("164544"),1-t))
+			draw_polyline(shield,tint,2,true)
+			draw_line(Vector2(0,-8),Vector2(0,8),tint,3,true)
+			draw_line(Vector2(-7,-2),Vector2(7,-2),tint,3,true)
 		"flank":
 			var tip: Vector2 = fx.end - fx.pos
 			draw_line(tip*t,tip,Color(gold,0.55*(1-t)),3,true)

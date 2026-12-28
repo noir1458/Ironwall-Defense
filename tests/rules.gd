@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_necromancer_cannon()
 	_growth()
 	_castle()
+	_cover()
 	_shop()
 	_deployment()
 	_combat()
@@ -204,6 +205,95 @@ func _growth() -> void:
 	g.field.lanes[1][0].x = R.EXIT
 	g.step(STEP)
 	check(g.choosing and g.gold==103 and g.field.castle_hp==10,"late breaches still pay nothing")
+
+func _cover() -> void:
+	for kind in R.HEROES:
+		var f := Battle.new()
+		var root: String = f.traits.TREE[kind][2]
+		var skill: String = f.traits.SKILL[root]
+		f.traits.ranks[root] = 2
+		f.traits.ranks[skill] = 1
+		check(f.cover_left(kind)==0 and f.traits.cover_limit(kind,root)==1,"fourth pick preview "+kind)
+		f.traits.ranks[root] = 3
+		var h := f.reinforce(kind,1)
+		var hp := h.hp
+		f._breach(f.add("runner",1,R.EXIT))
+		check(f.castle_hp==11 and f.cover_used==0 and h.hp==hp,"own lane is not covered "+kind)
+		f._breach(f.add("runner",0,R.EXIT))
+		check(f.castle_hp==11 and f.cover_used==1 and h.hp==hp-4,"other lane protection "+kind)
+		f.remove(h)
+		f.reinforce(kind,0)
+		f._breach(f.add("runner",2,R.EXIT))
+		check(f.castle_hp==10 and f.cover_left(kind)==0,"recall cannot refill cover "+kind)
+		f.begin_round()
+		f._breach(f.add("brute",2,R.EXIT))
+		check(f.castle_hp==9 and f.cover_used==1,"new wave and partial block "+kind)
+		f.traits.ranks[root] = 4
+		check(f.traits.cover_limit(kind)==2 and f.traits.cover_limit(kind,skill)==4,"evolution preview "+kind)
+		f.traits.ranks[skill] = 2
+		check(f.traits.cover_limit(kind)==4,"evolution adds one extra use "+kind)
+		f.hero.hp = 4
+		f._breach(f.add("runner",1,R.EXIT))
+		check(f.hero.hp==4 and f.castle_hp==8 and f.cover_used==1,"guard cannot kill hero "+kind)
+		f.hero.hp = 5
+		f._breach(f.add("boss",1,R.EXIT))
+		check(f.hero.hp==1 and f.castle_hp==4 and f.cover_used==2,"5 HP only buys one point against a boss "+kind)
+		f.begin_round()
+		f.hero.hp = 8
+		f._breach(f.add("brute",1,R.EXIT))
+		check(f.hero.hp==4 and f.castle_hp==3 and f.cover_used==1,"partial block at 8 HP "+kind)
+		f.hero.hp = 9
+		f._breach(f.add("brute",1,R.EXIT))
+		check(f.hero.hp==1 and f.castle_hp==3 and f.cover_used==3 and f.guarded_enemies[1]==2,
+			"two points at 9 HP still count as one enemy "+kind)
+		f.begin_round()
+		f.castle_hp = R.CASTLE_HP
+		f.hero.hp = 20
+		f._breach(f.add("boss",1,R.EXIT))
+		check(f.hero.hp==12 and f.castle_hp==9 and f.cover_left(kind)==2,"boss can only lose two damage "+kind)
+	_guard_limits()
+	var g := Siege.new()
+	g.traits.ranks = {pin=4}
+	g.plan = [[],["monster"],["runner"]]
+	g.field.castle_hp = 1
+	g.queue_hero(0)
+	g.start_round()
+	g.step(700)
+	g.field.lanes[2][0].x = R.EXIT
+	g.step(STEP)
+	check(g.active and g.field.castle_hp==1 and g.hp==36 and g.field.hero.hp==36 and
+		g.field.passed==1 and g.field.kills==0 and g.gold==100,"intercept at last HP counts as a breach and pays nothing")
+	g.recall()
+	g.field.lanes[1][0].x = R.EXIT
+	g.step(STEP)
+	check(g.over and g.field.passed==2 and g.hp==36,"no cover during recall")
+	var lone := Battle.new()
+	lone.traits.ranks = {pin=8}
+	lone.reinforce("mage",1)
+	lone._breach(lone.add("runner",0,R.EXIT))
+	check(lone.castle_hp==11 and lone.cover_used==0,"no cover from another hero's survival points")
+
+func _guard_limits() -> void:
+	var f := Battle.new()
+	f.traits.ranks = {pin=10}
+	var h := f.reinforce("archer",1)
+	var original := h.hp
+	for i in 4:
+		f._breach(f.add("runner",0,R.EXIT))
+	f._breach(f.add("brute",0,R.EXIT))
+	check(f.castle_hp==12 and f.guarded_enemies==[5,0,0] and f.cover_used==6 and h.hp==original-24,
+		"fifth enemy can use two guard points")
+	f.remove(h)
+	h = f.reinforce("archer",1)
+	var before := h.hp
+	f._breach(f.add("runner",0,R.EXIT))
+	check(f.castle_hp==11 and f.cover_left("archer")==1 and h.hp==before and f.guarded_enemies[0]==5,
+		"sixth enemy bypasses guard after redeploy without spending the last point")
+	f._breach(f.add("brute",2,R.EXIT))
+	check(f.castle_hp==10 and f.cover_left("archer")==0 and h.hp==before-4 and f.guarded_enemies==[5,0,1],
+		"another lane can spend the last shared point")
+	f.begin_round()
+	check(f.cover_left("archer")==7 and f.guarded_enemies==[0,0,0],"new round resets both guard limits")
 
 func _castle() -> void:
 	for kind in R.BREACH_DAMAGE:

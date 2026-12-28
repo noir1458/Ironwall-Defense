@@ -56,7 +56,7 @@ class Batch extends Sim:
 		# In mixed runs, keep the first three and last two upgrades in signature.
 		var mixed := "_mixed_" in mode
 		var build := "shop" if mode=="shop_top" or progression else mode
-		var weapon := "gun" if mode.begins_with("gun") else "cross"
+		var weapon: String = spec.get("weapon","gun" if mode.begins_with("gun") else "cross")
 		var balance := g.gold
 		var path := ""
 		if mode!="none":

@@ -11,6 +11,9 @@ fi
 case "${1:-}" in
     --fast|--benchmark|--evolution)
         exec ./Play.command --headless --script res://tests/balance.gd -- "$@" ;;
+    --survival)
+        shift
+        exec ./Play.command --headless --script res://tests/survival.gd -- "$@" ;;
     --tune)
         shift
         if [ "${1:-}" = "team" ]; then
