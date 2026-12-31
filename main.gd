@@ -1,20 +1,27 @@
 extends Node2D
 
 const Siege = preload("res://game/siege.gd")
+const RECORD_PATH := "user://record.cfg"
 var game := Siege.new()
-var record_path := "user://record.cfg"
+var record_path := RECORD_PATH
 
 var record := ConfigFile.new()
 
 func _ready() -> void:
 	_fit_window()
 	game.language = "ko"
-	if record.load(record_path) == OK:
+	# Godot derives user:// from the project name. Only import on a fresh player profile.
+	var source := record_path
+	if record_path == RECORD_PATH and not FileAccess.file_exists(record_path):
+		source = OS.get_user_data_dir().get_base_dir().path_join("Eternal Siege/record.cfg")
+	if record.load(source) == OK:
 		var best = record.get_value("siege", "best_round", 0)
 		if best is int and best > 0:
 			game.best_round = best
 		if record.get_value("siege","language","ko") == "en":
 			game.language = "en"
+		if source != record_path:
+			_save_record(game.best_round)
 	$HUD.language_requested.connect(_change_language)
 	$HUD.restart_requested.connect(_restart)
 	_bind_game()

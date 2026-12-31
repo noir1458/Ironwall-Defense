@@ -1,4 +1,4 @@
-# Eternal Siege
+# Ironwall Defense
 
 세 줄로 밀려오는 적을 막는 **Godot 4 디펜스 게임**이다. 병사는 자동으로 출전한다. 각 줄의 적 편성을 보고 영웅 한 명을 어디에 보낼지, 성벽 두 자리에 어떤 무기를 설치할지 결정한다.
 
@@ -53,7 +53,7 @@
 
 ## 개발 기록
 
-[Phaser 원본](https://github.com/noir1458/Eternal-Siege/tree/f10e94d7751d57b89cd04ccd4523dbce88cb1e97)을 Godot 4와 GDScript로 이식했다. 게임 화면의 **ENDLESS SIEGE** 표기는 원본을 따랐다. 각 기록에는 실험 당시의 문제, 비교 조건, 결과와 채택하거나 제외한 이유를 담았다.
+[Phaser 원본](https://github.com/noir1458/Eternal-Siege/tree/f10e94d7751d57b89cd04ccd4523dbce88cb1e97)을 Godot 4와 GDScript로 이식한 뒤 **Ironwall Defense**로 이름을 바꿨다. 이전 버전의 최고 기록과 언어 설정은 첫 실행 때 자동으로 이어진다. 개발 기록에는 실험 당시의 화면과 비교 조건, 결과와 채택하거나 제외한 이유를 담았다.
 
 | 주제 | 실험과 결정 |
 | --- | --- |

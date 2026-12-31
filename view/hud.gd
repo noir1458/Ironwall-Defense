@@ -40,6 +40,7 @@ const BASE_SKILLS := {
 const ENEMY_COLORS := {"monster":"ffc0c8", "runner":"ffe0a3", "brute":"ffb66e", "boss":YELLOW}
 
 var game
+var game_title := String(ProjectSettings.get_setting("application/config/name")).to_upper()
 var bold := Letters.ui()
 var normal := Letters.ui(false)
 var tab := 1
@@ -198,7 +199,7 @@ func _castle_status() -> void:
 	var color := RED if hp<=R.CASTLE_HP/3.0 else MINT
 	draw_colored_polygon([Vector2(21,15),Vector2(43,15),Vector2(43,33),Vector2(32,41),Vector2(21,33)],Color(MINT))
 	_text(32,26,"✦",15,BASE)
-	_text(55,28,"ENDLESS SIEGE",20,PALE,false)
+	_text(55,28,game_title,20,PALE,false,true,0,1,3,178)
 	_panel(Vector2(68,70),Vector2(100,34),"352f28","514532",1,1,16)
 	draw_circle(Vector2(38,70),9,Color(YELLOW),true,-1,true)
 	draw_circle(Vector2(38,70),6,Color("be8b3f"),false,1,true)
